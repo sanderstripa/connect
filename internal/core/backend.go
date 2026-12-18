@@ -415,6 +415,10 @@ func (b *Backend) Shutdown() {
 }
 
 func (b *Backend) StartProxy(req StartRequest) error {
+	operationStarted := time.Now()
+	defer func() {
+		b.addLog("info", "timing", fmt.Sprintf("VPN start operation elapsed: %s", time.Since(operationStarted)))
+	}()
 	b.mu.RLock()
 	stale := !b.coreProc.IsRunning() && b.routeState != nil
 	b.mu.RUnlock()
@@ -441,6 +445,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 	defer b.clearStartIfMatch(startID)
 	plan, err := b.prepareProxyStartLocked(req)
 	b.mu.Unlock()
+	b.addLog("info", "timing", fmt.Sprintf("VPN start preparation elapsed: %s", time.Since(startAttemptedAt)))
 	if err != nil {
 		b.opMu.Unlock()
 		return err
@@ -693,19 +698,23 @@ func (b *Backend) StartProxy(req StartRequest) error {
 			}
 		}
 
-		select {
-		case <-time.After(900 * time.Millisecond):
-		case <-startCtx.Done():
-			_ = b.stopTunLocked(2 * time.Second)
-			_ = b.coreProc.Stop(2 * time.Second)
-			b.mu.Lock()
-			b.state.TunRunning = false
-			b.state.CoreRunning = false
-			b.state.Running = false
-			b.state.LastError = startCtx.Err().Error()
-			b.emitStateLocked()
-			b.mu.Unlock()
-			return startCtx.Err()
+		// Windows route setup already waits for the configured, up TUN address.
+		// Do not add a fixed 900 ms sleep before that readiness check.
+		if runtime.GOOS != "windows" {
+			select {
+			case <-time.After(900 * time.Millisecond):
+			case <-startCtx.Done():
+				_ = b.stopTunLocked(2 * time.Second)
+				_ = b.coreProc.Stop(2 * time.Second)
+				b.mu.Lock()
+				b.state.TunRunning = false
+				b.state.CoreRunning = false
+				b.state.Running = false
+				b.state.LastError = startCtx.Err().Error()
+				b.emitStateLocked()
+				b.mu.Unlock()
+				return startCtx.Err()
+			}
 		}
 		if runtime.GOOS == "darwin" && !routeAlreadySetup {
 			actual := darwinWaitNewTunInterface(beforeTunIfs, 3*time.Second)
@@ -746,6 +755,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 		}
 		routeCtx := preRouteCtx
 		if !routeAlreadySetup {
+			routeStarted := time.Now()
 			var routeErr error
 			windowsRoutePrepared := false
 			var windowsPreparedCtx *routeContext
@@ -765,6 +775,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 			}, func(line string) {
 				b.addLog("info", "route", line)
 			})
+			b.addLog("info", "timing", fmt.Sprintf("VPN route setup elapsed: %s", time.Since(routeStarted)))
 			if routeErr != nil {
 				if routeCtx != nil {
 					// Route setup failed and its rollback also failed. Keep the dataplane alive
@@ -812,6 +823,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 		// Post-start health checks (production safety):
 		// If we changed system routes/DNS but the proxy isn't actually usable, revert immediately.
 		socksAddr := net.JoinHostPort(localLoopbackIPv4, fmt.Sprintf("%d", localPort))
+		healthStarted := time.Now()
 		hctx, cancelHC := context.WithTimeout(startCtx, 10*time.Second)
 		hcErr := func() error {
 			if err := waitForTCPReady(hctx, socksAddr, 3*time.Second); err != nil {
@@ -851,23 +863,36 @@ func (b *Backend) StartProxy(req StartRequest) error {
 			if dnsRuntime != nil && strings.TrimSpace(dnsRuntime.healthAddr) != "" {
 				dnsHealthAddr = strings.TrimSpace(dnsRuntime.healthAddr)
 			}
-			if tunCfg.MapDNSEnabled && dnsHealthAddr != "" {
-				if err := healthCheckDNSUDP(hctx, dnsHealthAddr, "www.baidu.com", 2*time.Second); err != nil {
-					return fmt.Errorf("mapdns check failed: %w", err)
+			checkDNS := func() error {
+				if tunCfg.MapDNSEnabled && dnsHealthAddr != "" {
+					if err := healthCheckDNSUDP(hctx, dnsHealthAddr, "www.baidu.com", 2*time.Second); err != nil {
+						return fmt.Errorf("mapdns check failed: %w", err)
+					}
 				}
+				return nil
 			}
 			if runtime.GOOS == "windows" {
 				if routeCtx == nil {
 					return errors.New("TUN routes are not ready for HTTPS verification")
 				}
-				if err := checkTunHTTPS(hctx, routeCtx.TunIndex); err != nil {
-					return fmt.Errorf("системный VPN не передаёт HTTPS после настройки DNS/маршрутов: %w", err)
+				dnsResult := make(chan error, 1)
+				go func() { dnsResult <- checkDNS() }()
+				httpsErr := checkTunHTTPS(hctx, routeCtx.TunIndex)
+				dnsErr := <-dnsResult
+				if httpsErr != nil {
+					return fmt.Errorf("системный VPN не передаёт HTTPS после настройки DNS/маршрутов: %w", httpsErr)
+				}
+				if dnsErr != nil {
+					return dnsErr
 				}
 				b.addLog("info", "health", "system HTTPS verified through the pinned TUN adapter")
+			} else if err := checkDNS(); err != nil {
+				return err
 			}
 			return nil
 		}()
 		cancelHC()
+		b.addLog("info", "timing", fmt.Sprintf("VPN post-start verification elapsed: %s", time.Since(healthStarted)))
 		if hcErr != nil {
 			// Best-effort immediate rollback. This avoids leaving the user's machine offline.
 			b.addLog("warn", "app", fmt.Sprintf("post-start health check failed; reverting: %v", hcErr))
@@ -1091,6 +1116,10 @@ func (b *Backend) retryApplySystemProxy(ctx context.Context, localPort int, maxD
 }
 
 func (b *Backend) StopProxy() error {
+	operationStarted := time.Now()
+	defer func() {
+		b.addLog("info", "timing", fmt.Sprintf("VPN stop operation elapsed: %s", time.Since(operationStarted)))
+	}()
 	// Interrupt any pending start (e.g. waiting for admin privileges/network readiness).
 	startDone := b.cancelStart()
 	if startDone != nil {
@@ -1154,6 +1183,7 @@ func (b *Backend) StopProxy() error {
 
 	// Route teardown may require admin; it also logs via b.addLog.
 	if routeState != nil {
+		routeStarted := time.Now()
 		if err := teardownRoutes(routeState, tunCfg, func(line string) {
 			b.addLog("info", "route", line)
 		}); err != nil {
@@ -1169,6 +1199,7 @@ func (b *Backend) StopProxy() error {
 			return err
 		}
 
+		b.addLog("info", "timing", fmt.Sprintf("VPN route teardown elapsed: %s", time.Since(routeStarted)))
 		// Routes are no longer active at this point. Clear routeState immediately so the monitor
 		// loop doesn't mis-detect an "unexpected TUN exit" during an intentional stop/restart.
 		b.mu.Lock()
@@ -1205,7 +1236,14 @@ func (b *Backend) StopProxy() error {
 			return err
 		}
 	}
-	_ = b.coreProc.Stop(3 * time.Second)
+	if err := b.coreProc.Stop(3 * time.Second); err != nil && b.coreProc.IsRunning() {
+		b.mu.Lock()
+		b.state.LastError = err.Error()
+		b.state.TunRunning = b.tunRunningLocked()
+		b.emitStateLocked()
+		b.mu.Unlock()
+		return err
+	}
 	b.pfMgr.StopAll()
 
 	b.mu.Lock()

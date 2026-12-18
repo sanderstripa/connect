@@ -3,9 +3,11 @@ import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { Events, Window } from '@wailsio/runtime';
 import { ChevronRight, ArrowLeft, X } from 'lucide-vue-next';
 import { backendApi as api } from './api';
+import { useTransientError } from './composables/useTransientError';
 import type { AppConfig, RuntimeState } from './types';
 const config = ref<AppConfig>(), state = ref<RuntimeState>();
-const profiles = ref(false), busy = ref(false), error = ref('');
+const profiles = ref(false), busy = ref(false);
+const { error, show: showError, dismiss: dismissError, track: trackError } = useTransientError();
 const panel = ref<HTMLElement>();
 let observer: ResizeObserver;
 let lastHeight = 0;
@@ -19,16 +21,16 @@ function theme() {
 async function refresh() {
   if (polling) return;
   polling = true;
-  try { [config.value, state.value] = await Promise.all([api.getConfig(), api.getState()]); theme(); }
-  catch (e) { error.value = String(e); }
+  try { [config.value, state.value] = await Promise.all([api.getConfig(), api.getState()]); theme(); trackError('poll', ''); }
+  catch (e) { trackError('poll', String(e)); }
   finally { polling = false; }
 }
 async function action(fn: () => Promise<unknown>) {
-  busy.value = true; error.value = '';
+  busy.value = true; dismissError();
   try { await fn(); await refresh(); }
   catch(e) {
     if (String(e).includes('CONNECT_BROWSER_VPN_ACTIVE')) open('browser-handoff');
-    else error.value = String(e);
+    else showError(String(e));
   }
   finally { busy.value = false; }
 }

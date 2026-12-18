@@ -36,6 +36,7 @@ import { backendApi as api } from "./api";
 import type { AppConfig, RuntimeState } from "./types";
 import ModeSelect from "./ModeSelect.vue";
 import UpdatesPanel from "./UpdatesPanel.vue";
+import { useTransientError } from "./composables/useTransientError";
 const appVersion = ref("…");
 const hoveredWindowControl = ref("");
 function resetWindowControls() { hoveredWindowControl.value = ""; }
@@ -75,8 +76,8 @@ const importing = ref(false),
   name = ref(""),
   busy = ref(false),
   loading = ref(true);
-const error = ref(""),
-  message = ref(""),
+const { error, show: showError, dismiss: dismissError, track: trackError } = useTransientError();
+const message = ref(""),
   theme = ref("auto"),
   domains = ref(""),
   split = ref(false),
@@ -169,11 +170,10 @@ async function toggleLanguage() {
   });
 }
 let messageTimer: ReturnType<typeof setTimeout> | undefined;
-let errorTimer: ReturnType<typeof setTimeout> | undefined;
 watch(message, value=>{clearTimeout(messageTimer);if(value)messageTimer=setTimeout(()=>{message.value="";},2200);});
-watch(error, value=>{clearTimeout(errorTimer);if(value)errorTimer=setTimeout(()=>{error.value="";},4500);});
 watch(language, value => { document.documentElement.lang = value; }, { immediate: true });
 const running = computed(() => !!state.value?.running);
+watch(() => state.value?.routeSetupError || (running.value ? state.value?.lastError : "") || "", value => trackError("runtime", value));
 const healthy = computed(
   () =>
     running.value &&
@@ -202,19 +202,18 @@ function errorMessage(e: unknown) {
 async function action(fn: () => Promise<unknown>) {
   if (busy.value) return;
   busy.value = true;
-  error.value = "";
+  dismissError();
   message.value = "";
   try {
     await fn();
   } catch (e) {
-    error.value = errorMessage(e);
+    showError(errorMessage(e));
   } finally {
     busy.value = false;
   }
 }
 async function reload() {
-  config.value = await api.getConfig();
-  state.value = await api.getState();
+  [config.value, state.value] = await Promise.all([api.getConfig(), api.getState()]);
 }
 async function toggle() {
   await action(async () => {
@@ -259,9 +258,9 @@ async function importLink() {
 async function readConnectionFile(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0];
   if (!file) return;
-  if (file.size > 1048576) { error.value = language.value === 'en' ? 'Configuration exceeds 1 MB' : 'Конфигурация больше 1 МБ'; return; }
+  if (file.size > 1048576) { showError(language.value === 'en' ? 'Configuration exceeds 1 MB' : 'Конфигурация больше 1 МБ'); return; }
   try { link.value = await file.text(); if (!name.value) name.value = file.name.replace(/\.conf$/i, ''); }
-  catch { error.value = language.value === 'en' ? 'Cannot read configuration' : 'Не удалось прочитать конфигурацию'; }
+  catch { showError(language.value === 'en' ? 'Cannot read configuration' : 'Не удалось прочитать конфигурацию'); }
 }
 async function select(id: string) {
   await action(async () => {
@@ -306,7 +305,7 @@ watch(page, async (_page,previous) => {
   window.scrollTo(0, 0);
 });
 watch(domains, () => {
-  error.value = "";
+  dismissError();
 });
 let settingsHydrating=false;
 async function openSettings() {
@@ -314,7 +313,7 @@ async function openSettings() {
   settingsHydrating=true;
   void nextTick(()=>{settingsHydrating=false;});
   message.value = "";
-  error.value = "";
+  dismissError();
   const c = config.value;
   if (!c) return;
   draft.value = JSON.parse(JSON.stringify(c));
@@ -410,7 +409,7 @@ async function saveSettings() {
       await reload();
     }
     // Autosave is intentionally silent.
-  } catch(e) { error.value = errorMessage(e); }
+  } catch(e) { showError(errorMessage(e)); }
 }
 function bytes(n = 0) {
   return n < 1024
@@ -437,7 +436,7 @@ onMounted(async () => {
     theme.value = config.value?.ui.theme || "auto";
     applyTheme();
   } catch (e) {
-    error.value = tr("Не удалось загрузить приложение: ") + String(e);
+    showError(tr("Не удалось загрузить приложение: ") + String(e));
   } finally {
     loading.value = false;
     await nextTick();
@@ -454,8 +453,9 @@ onMounted(async () => {
     polling = true;
     try {
       state.value = await api.getState();
+      trackError("poll", "");
     } catch {
-      error.value = "Нет связи с VPN-службой";
+      trackError("poll", tr("Нет связи с VPN-службой"));
     } finally {
       polling = false;
     }
@@ -467,7 +467,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", resetWindowControls);
   window.removeEventListener("focus", resetWindowControls);
   clearInterval(timer);
-  clearTimeout(messageTimer);clearTimeout(errorTimer);
+  clearTimeout(messageTimer);
   media.removeEventListener("change", applyTheme);
 });
 </script>
@@ -718,11 +718,11 @@ onBeforeUnmount(() => {
         >
       </template>
       <div
-        v-if="error || (running && state?.lastError) || state?.routeSetupError"
+        v-if="error && !importing"
         class="notice error"
         role="alert"
       >
-        <span class="notice-symbol" aria-hidden="true">!</span><span>{{ error || state?.routeSetupError || state?.lastError }}</span>
+        <span class="notice-symbol" aria-hidden="true">!</span><span>{{ error }}</span>
       </div>
         </main>
        </Transition>

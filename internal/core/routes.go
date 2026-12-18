@@ -1040,6 +1040,19 @@ func windowsResolveTunInterfaceIndex(ctx context.Context, tun TunSettings, timeo
 			}
 		}
 
+		// With a configured IPv4, a native address scan is authoritative.
+		// A second scan via interface name cannot establish readiness sooner.
+		if runtime.GOOS == "windows" && tunIPv4 != "" {
+			if time.Now().After(deadline) {
+				return 0, "", fmt.Errorf("resolve windows tun interface index failed: %w", lastErr)
+			}
+			select {
+			case <-time.After(50 * time.Millisecond):
+			case <-ctx.Done():
+				return 0, "", ctx.Err()
+			}
+			continue
+		}
 		if idx, err := windowsInterfaceIndex(tun.InterfaceName); err == nil && idx > 0 {
 			alias := strings.TrimSpace(tun.InterfaceName)
 			if tunIPv4 == "" {
