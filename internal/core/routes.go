@@ -634,6 +634,19 @@ func runCmdsLinuxAdmin(logf func(string), cmdlines ...string) error {
 }
 
 func runCmdsWindowsAdmin(parent context.Context, logf func(string), scriptBody string, timeout time.Duration) error {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	workerCtx, cancelWorker := context.WithTimeout(parent, timeout)
+	used, workerErr := runWindowsRouteWorker(workerCtx, scriptBody, logf)
+	cancelWorker()
+	if used {
+		return workerErr
+	}
+
 	script := windowsAdminWrapper(scriptBody)
 	f, err := os.CreateTemp("", "sudoku-admin-*.ps1")
 	if err != nil {

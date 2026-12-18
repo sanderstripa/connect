@@ -315,6 +315,7 @@ func (b *Backend) Startup(ctx context.Context) {
 func (b *Backend) StartupWithConnect(_ context.Context, connect func(StartRequest) error) {
 	var windowsRecoveryErr error
 	if runtime.GOOS == "windows" && !b.browserOnly {
+		go warmWindowsRouteWorker()
 		windowsRecoveryErr = b.recoverWindowsRouteCheckpoint()
 	}
 
@@ -348,6 +349,9 @@ func (b *Backend) StartupWithConnect(_ context.Context, connect func(StartReques
 }
 
 func (b *Backend) Shutdown() {
+	if runtime.GOOS == "windows" && !b.browserOnly {
+		defer closeWindowsRouteWorker()
+	}
 	// Security: never keep the sudo password in memory longer than the app lifetime.
 	// This runs after StopProxy/cleanup finishes (or times out).
 	defer func() {
