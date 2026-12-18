@@ -1,0 +1,39 @@
+import {chromium} from '../frontend/node_modules/playwright/index.mjs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+const [extension, data, oldVersion, newVersion] = process.argv.slice(2);
+const context = await chromium.launchPersistentContext(path.join(data,'chrome-profile'), {
+  channel: 'chromium', headless: true,
+  args: ['--disable-extensions-except='+extension, '--load-extension='+extension]
+});
+const quit = new Promise(resolve => {
+  process.stdin.resume();
+  process.stdin.once('data', resolve);
+  process.stdin.once('end', resolve);
+});
+try {
+  const waitWorker = async version => {
+    const until = Date.now()+60000;
+    while(Date.now()<until) {
+      for(const worker of context.serviceWorkers()) {
+        try {
+          if(await worker.evaluate(()=>chrome.runtime.getManifest().version)===version) return worker;
+        } catch { /* worker may be reloading */ }
+      }
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    throw new Error('Chrome worker did not load '+version);
+  };
+  const old = await waitWorker(oldVersion);
+  await old.evaluate(async()=> {
+    await chrome.storage.local.set({connectCIData:'preserve'});
+    await ensureUpdatePeer();
+  });
+  const updated=await Promise.race([waitWorker(newVersion),quit.then(()=>null)]);
+  if(updated) {
+    const sentinel=await updated.evaluate(async()=> (await chrome.storage.local.get('connectCIData')).connectCIData);
+    if(sentinel!=='preserve')throw new Error('Chrome extension storage changed');
+    await fs.writeFile(path.join(data,'chrome-confirmed'),'ok');
+  }
+  await quit;
+} finally { await context.close(); }

@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,12 +18,13 @@ import (
 
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // This test runs after the actual installer and desktop executable are
 // built. It exercises a real protected restart with an isolated installation
-// and data directories. It does not claim a version transition or test a
-// loaded Chrome worker: the input binaries are from the same CI build.
+// and data directories. With CONNECT_TEST_LIVE_CHROME it launches a
+// distinct compiled old version and a real Chromium service worker.
 func TestPackagedApplicationProtectedRestart(t *testing.T) {
 	if os.Getenv("CONNECT_TEST_PACKAGED_RESTART") != "1" {
 		t.Skip("requires built Windows distribution")
@@ -93,9 +96,30 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(dir, "Connect.exe")
+	liveChrome := os.Getenv("CONNECT_TEST_LIVE_CHROME") == "1"
+	oldVersion := updates.AppVersion
+	oldApp := append(append([]byte(nil), app...), []byte("old CI build sentinel")...)
+	if liveChrome {
+		oldVersion = "0.0.1"
+		oldApp, err = os.ReadFile("build/bin/Connect-CI-Old.exe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "ChromeExtension", "manifest.json")
+		var manifest map[string]any
+		if err = json.Unmarshal(files["ChromeExtension/manifest.json"], &manifest); err != nil {
+			t.Fatal(err)
+		}
+		manifest["version"] = oldVersion
+		raw, _ := json.Marshal(manifest)
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// Keep the PE runnable while making the old file distinguishable from
 	// the expected package, so the test cannot pass without replacement.
-	if err = os.WriteFile(exe, append(append([]byte(nil), app...), []byte("old CI build sentinel")...), 0600); err != nil {
+	if err = os.WriteFile(exe, oldApp, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(dir, "Uninstall.exe"), setup, 0600); err != nil {
@@ -110,7 +134,7 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	launcher := filepath.Join(root, "ConnectUpdater.exe")
-	if err = os.WriteFile(launcher, app, 0600); err != nil {
+	if err = os.WriteFile(launcher, oldApp, 0600); err != nil {
 		t.Fatal(err)
 	}
 	old := exec.Command(exe)
@@ -125,10 +149,33 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 	}
 	defer windows.CloseHandle(oldHandle)
 	// Wait until the actual desktop helper advertises its version.
-	if err = waitUpdatedDesktop(oldHandle, updates.AppVersion); err != nil {
+	if err = waitUpdatedDesktop(oldHandle, oldVersion); err != nil {
 		t.Fatal(err)
 	}
-	spec := stagedRestart{Executable: exe, Package: filepath.Base(staged), Version: updates.AppVersion, UI: uint32(old.Process.Pid), Helper: uint32(old.Process.Pid)}
+	var lease *chromeUpdateLease
+	if liveChrome {
+		stop, err := startLiveChromeUpdateFixture(t, exe, dataDir, oldVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		until := time.Now().Add(60 * time.Second)
+		for {
+			state, e := contactVPNPeer("browser", "status", time.Second)
+			if e == nil && state.ExtensionVersion == oldVersion && state.HostVersion == oldVersion {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatalf("old browser worker did not report versions: %v %v", state, e)
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		lease, err = prepareChromeUpdate(updates.AppVersion, contactVPNPeer)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := stagedRestart{Executable: exe, Package: filepath.Base(staged), Version: updates.AppVersion, UI: uint32(old.Process.Pid), Helper: uint32(old.Process.Pid), Browser: liveChrome}
 	raw, _ := json.Marshal(spec)
 	if err = os.WriteFile(filepath.Join(root, "restart.json"), raw, 0600); err != nil {
 		t.Fatal(err)
@@ -156,6 +203,11 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	if lease != nil {
+		if err = lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err = os.WriteFile(filepath.Join(root, "go"), []byte("go"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +221,22 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	done = true
+	if liveChrome {
+		state, e := contactVPNPeer("browser", "status", time.Second)
+		if e != nil || state.ExtensionVersion != updates.AppVersion || state.HostVersion != updates.AppVersion {
+			t.Fatalf("updated browser worker not confirmed: %v %v", state, e)
+		}
+		until := time.Now().Add(15 * time.Second)
+		for {
+			if _, e = os.Stat(filepath.Join(dataDir, "chrome-confirmed")); e == nil {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("Chrome worker reload did not preserve storage")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
 	if failure, e := os.ReadFile(filepath.Join(root, "failure.txt")); e == nil {
 		t.Fatalf("application restart failed: %s", failure)
 	}
@@ -213,4 +281,69 @@ func stopFixtureApplication(exe string) {
 		}
 		windows.CloseHandle(p)
 	}
+}
+
+func startLiveChromeUpdateFixture(t *testing.T, exe, dataDir, oldVersion string) (func(), error) {
+	hostPath := filepath.Join(dataDir, "native-host.json")
+	raw, _ := json.Marshal(map[string]any{"name": "com.sanderstripa.connect", "description": "CI Connect host", "type": "stdio", "path": exe, "allowed_origins": []string{chromeOrigin}})
+	if err := os.WriteFile(hostPath, raw, 0600); err != nil {
+		return nil, err
+	}
+	keys := []string{chromeRegistration, `Software\Chromium\NativeMessagingHosts\com.sanderstripa.connect`}
+	var created []string
+	cleanup := func() {
+		for _, key := range created {
+			_ = registry.DeleteKey(registry.CURRENT_USER, key)
+		}
+	}
+	for _, key := range keys {
+		k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
+		if err == nil {
+			k.Close()
+			cleanup()
+			return nil, fmt.Errorf("refusing to alter an existing Chrome registration")
+		}
+		if err != registry.ErrNotExist {
+			cleanup()
+			return nil, err
+		}
+		k, _, err = registry.CreateKey(registry.CURRENT_USER, key, registry.SET_VALUE)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		created = append(created, key)
+		err = k.SetStringValue("", hostPath)
+		k.Close()
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	command := exec.Command("node", "scripts/test-chrome-live-update.mjs", filepath.Join(filepath.Dir(exe), "ChromeExtension"), dataDir, oldVersion, updates.AppVersion)
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	if err = command.Start(); err != nil {
+		stdin.Close()
+		cleanup()
+		return nil, err
+	}
+	return func() {
+		_, _ = io.WriteString(stdin, "stop\n")
+		stdin.Close()
+		done := make(chan struct{})
+		go func() { _ = command.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			_ = command.Process.Kill()
+			<-done
+		}
+		cleanup()
+	}, nil
 }

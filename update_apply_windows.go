@@ -356,6 +356,21 @@ func applyStagedApplication(root string) error {
 			return errors.New("old application did not exit")
 		}
 	}
+	// The browser release message is sent asynchronously. Let the old
+	// native port close before trying to replace the executable.
+	if spec.Browser {
+		until := time.Now().Add(8 * time.Second)
+		for {
+			state, e := contactVPNPeer("browser", "status", time.Second)
+			if e == nil && state.HostVersion == "" {
+				break
+			}
+			if time.Now().After(until) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	// New version may begin only once the old application and helper are gone.
 	var transaction *updates.AppFileTransaction
 	oldVersion := updates.AppVersion

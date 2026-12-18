@@ -85,7 +85,12 @@ jobs:
         shell: pwsh
         env:
           CONNECT_TEST_PACKAGED_RESTART: '1'
-        run: go test . -run '^TestPackagedApplicationProtectedRestart$' -count=1 -timeout 4m
+          CONNECT_TEST_LIVE_CHROME: '1'
+        run: |
+          go build -tags production -trimpath -buildvcs=false "-ldflags=-w -s -H windowsgui -X github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates.AppVersion=0.0.1" -o build/bin/Connect-CI-Old.exe .
+          if ($LASTEXITCODE) { throw 'Old updater fixture build failed' }
+          go test . -run '^TestPackagedApplicationProtectedRestart$' -count=1 -timeout 5m
+          if ($LASTEXITCODE) { throw 'Live application/Chrome update test failed' }
       - name: Verify compiled application and installer icons
         shell: pwsh
         run: |
