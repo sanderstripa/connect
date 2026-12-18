@@ -10,13 +10,6 @@ import (
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/core"
 )
 
-type vpnPeerState struct {
-	Running          bool   `json:"running"`
-	Error            string `json:"error,omitempty"`
-	HostVersion      string `json:"hostVersion,omitempty"`
-	ExtensionVersion string `json:"extensionVersion,omitempty"`
-}
-
 var errBrowserVPNActive = errors.New("CONNECT_BROWSER_VPN_ACTIVE")
 var errDesktopVPNActive = errors.New("CONNECT_DESKTOP_VPN_ACTIVE")
 

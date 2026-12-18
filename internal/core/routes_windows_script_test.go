@@ -77,3 +77,16 @@ func TestWindowsTunInterfaceResolutionHonorsCancellation(t *testing.T) {
 		t.Fatalf("canceled interface resolution took too long: %v", elapsed)
 	}
 }
+
+func TestWindowsMetricRestoreDoesNotOverwriteManualSnapshot(t *testing.T) {
+	script := buildWindowsRouteScript(false, "", "", false, 19, "10.0.0.1", 7, true, "127.0.0.1", "backup.json")
+	if strings.Contains(script, "Always attempt to restore interface auto-metric on stop") || strings.Contains(script, "[bool]$m.phys.auto") {
+		t.Fatal("manual metric snapshot would be overwritten")
+	}
+	if !strings.Contains(script, "-InterfaceMetric ([int]$m.phys.metric) -AddressFamily IPv4") {
+		t.Fatal("manual physical IPv4 metric is not restored")
+	}
+	if !strings.Contains(script, "[string]$m.phys.auto -eq 'Enabled'") {
+		t.Fatal("automatic metric enum not interpreted explicitly")
+	}
+}

@@ -29,6 +29,8 @@ type chromeRequest struct {
 	HandoffID        int    `json:"handoffId"`
 	HandoffError     string `json:"handoffError"`
 	ExtensionVersion string `json:"extensionVersion"`
+	UpdateID         int    `json:"updateId"`
+	UpdateError      string `json:"updateError"`
 }
 type chromeNode struct {
 	ID       string `json:"id"`
@@ -49,6 +51,8 @@ type chromeResponse struct {
 	HandoffID        int          `json:"handoffId,omitempty"`
 	HostVersion      string       `json:"hostVersion"`
 	ExtensionVersion string       `json:"extensionVersion,omitempty"`
+	UpdateID         int          `json:"updateId,omitempty"`
+	UpdateVersion    string       `json:"updateVersion,omitempty"`
 }
 
 func readNativeMessage(r io.Reader, target any) error {
@@ -126,8 +130,81 @@ func runChromeHost() bool {
 	var ack chan error
 	var versionMu sync.Mutex
 	var loadedExtensionVersion string
+	var updateMu sync.Mutex
+	var updateID int
+	var updateVersion string
+	var updateAck chan error
+	var updatePrepared bool
+	var updateDeadline time.Time
 	listener, e := serveVPNPeer("browser", func(command string) (vpnPeerState, error) {
 		state := browserSnapshot(b)
+		if strings.HasPrefix(command, "prepare-update:") {
+			version := strings.TrimPrefix(command, "prepare-update:")
+			if !validExtensionVersion(version) || state.Connected {
+				return vpnPeerState{}, errors.New("browser VPN must be disconnected before updating")
+			}
+			versionMu.Lock()
+			loaded := loadedExtensionVersion
+			versionMu.Unlock()
+			if loaded == "" {
+				return vpnPeerState{}, errors.New("running Chrome extension does not support coordinated updating")
+			}
+			updateMu.Lock()
+			if updatePrepared && time.Now().After(updateDeadline) {
+				updatePrepared = false
+			}
+			if updateAck != nil || updatePrepared {
+				updateMu.Unlock()
+				return vpnPeerState{}, errors.New("Chrome update already pending")
+			}
+			updateID++
+			id := updateID
+			reply := make(chan error, 1)
+			updateAck = reply
+			updateVersion = version
+			updateDeadline = time.Now().Add(2 * time.Minute)
+			updateMu.Unlock()
+			var result error
+			send(chromeResponse{Event: "prepare-update", UpdateID: id, UpdateVersion: version, HostVersion: updates.AppVersion})
+			select {
+			case result = <-reply:
+			case <-time.After(5 * time.Second):
+				result = errors.New("Chrome did not acknowledge update preparation")
+			case <-done:
+				result = errors.New("Chrome closed during update preparation")
+			}
+			updateMu.Lock()
+			updateAck = nil
+			updatePrepared = result == nil
+			updateMu.Unlock()
+			return vpnPeerState{HostVersion: updates.AppVersion, ExtensionVersion: loaded}, result
+		}
+		if strings.HasPrefix(command, "release-update:") {
+			version := strings.TrimPrefix(command, "release-update:")
+			updateMu.Lock()
+			if !updatePrepared || updateVersion != version || state.Connected || time.Now().After(updateDeadline) {
+				updateMu.Unlock()
+				return vpnPeerState{}, errors.New("Chrome update was not prepared")
+			}
+			id := updateID
+			updatePrepared = false
+			updateMu.Unlock()
+			send(chromeResponse{Event: "release-update", UpdateID: id, UpdateVersion: version, HostVersion: updates.AppVersion})
+			return vpnPeerState{}, nil
+		}
+		if strings.HasPrefix(command, "cancel-update:") {
+			version := strings.TrimPrefix(command, "cancel-update:")
+			updateMu.Lock()
+			if !updatePrepared || updateAck != nil || updateVersion != version {
+				updateMu.Unlock()
+				return vpnPeerState{}, errors.New("Chrome update was not prepared")
+			}
+			id := updateID
+			updatePrepared = false
+			updateMu.Unlock()
+			send(chromeResponse{Event: "cancel-update", UpdateID: id, UpdateVersion: version, HostVersion: updates.AppVersion})
+			return vpnPeerState{}, nil
+		}
 		switch command {
 		case "status":
 			versionMu.Lock()
@@ -227,6 +304,21 @@ func runChromeHost() bool {
 				continue
 			}
 			send(chromeResponse{ID: req.ID, OK: true, HostVersion: updates.AppVersion, ExtensionVersion: req.ExtensionVersion})
+			continue
+		}
+		if req.Action == "update-ack" {
+			updateMu.Lock()
+			if req.UpdateID == updateID && updateAck != nil {
+				var err error
+				if req.UpdateError != "" {
+					err = errors.New(req.UpdateError)
+				}
+				select {
+				case updateAck <- err:
+				default:
+				}
+			}
+			updateMu.Unlock()
 			continue
 		}
 		if req.Action == "handoff-ack" {
