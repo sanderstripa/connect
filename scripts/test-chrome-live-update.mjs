@@ -1,48 +1,102 @@
 import {chromium} from '../frontend/node_modules/playwright/index.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {spawn} from 'node:child_process';
 const [extension, data, oldVersion, newVersion] = process.argv.slice(2);
-const context = await chromium.launchPersistentContext(path.join(data,'chrome-profile'), {
-  channel: 'chromium', headless: false,
-  args: ['--disable-extensions-except='+extension, '--load-extension='+extension]
-});
-const quit = new Promise(resolve => {
+const profile=path.join(data,'chrome-profile');
+await fs.mkdir(profile,{recursive:true});
+// Launch a normal Chromium process. Do not leave a DevTools debugger
+// attached to the worker while it reloads: that changes MV3 lifetime.
+const chrome=spawn(chromium.executablePath(),[
+  '--user-data-dir='+profile,'--remote-debugging-port=0',
+  '--disable-extensions-except='+extension,'--load-extension='+extension,
+  '--no-first-run','--no-default-browser-check','about:blank'
+],{stdio:['ignore','ignore','pipe'],windowsHide:false});
+chrome.stderr.on('data',data=>{if(/extension|native messaging/i.test(String(data)))process.stderr.write(data);});
+let quitting=false;
+const quit=new Promise(resolve=>{
   process.stdin.resume();
-  process.stdin.once('data', resolve);
-  process.stdin.once('end', resolve);
+  const stop=()=>{quitting=true;resolve();};
+  process.stdin.once('data',stop);
+  process.stdin.once('end',stop);
 });
-try {
-  const evaluateBounded=(worker,fn)=>Promise.race([worker.evaluate(fn),new Promise((_,reject)=>setTimeout(()=>reject(new Error('worker evaluation timed out')),2000))]);
-  const waitWorker = async version => {
-    const until = Date.now()+100000;
-    while(Date.now()<until) {
-      for(const worker of context.serviceWorkers()) {
-        try {
-          if(await evaluateBounded(worker,()=>chrome.runtime.getManifest().version)===version) return worker;
-        } catch { /* worker may be reloading */ }
-      }
-      await new Promise(resolve=>setTimeout(resolve,200));
-    }
-    throw new Error('Chrome worker did not load '+version);
-  };
-  context.on('serviceworker', worker=>{console.log('Connect worker spawned:',worker.url());worker.on('close',()=>console.log('Connect worker closed:',worker.url()));});
-  const old = await waitWorker(oldVersion);
-  await old.evaluate(async()=> {
-    await chrome.storage.local.set({connectCIData:'preserve'});
-    await ensureUpdatePeer();
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let port;
+const until=Date.now()+60000;
+while(Date.now()<until){
+  try{port=Number((await fs.readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split(/\r?\n/)[0]);if(port)break;}catch{}
+  if(chrome.exitCode!==null)throw new Error('Chromium exited before startup: '+chrome.exitCode);
+  await sleep(200);
+}
+if(!port)throw new Error('Chromium DevToolsActivePort missing');
+const cdp=async (target,expression)=>{
+  const socket=new WebSocket(target.webSocketDebuggerUrl);
+  const connect=new Promise((resolve,reject)=>{
+    socket.addEventListener('open',resolve,{once:true});
+    socket.addEventListener('error',reject,{once:true});
   });
-  const diagnostic=setInterval(async()=>{
-    for(const worker of context.serviceWorkers()){
-      try { console.log('Connect Chrome update state:',await evaluateBounded(worker,async()=>({version:chrome.runtime.getManifest().version,pending:(await chrome.storage.local.get('connectPendingAppUpdate')).connectPendingAppUpdate,port:!!port,closing,updatePolling}))); }catch(e){console.log('worker query:',e.message);}
+  const result=new Promise((resolve,reject)=>{
+    socket.addEventListener('message',event=>{
+      const response=JSON.parse(event.data);
+      if(response.id!==1)return;
+      if(response.error||response.result?.exceptionDetails)reject(new Error(JSON.stringify(response.error||response.result.exceptionDetails)));
+      else resolve(response.result?.result?.value);
+    });
+    socket.addEventListener('close',()=>reject(new Error('worker debugger closed')),{once:true});
+  });
+  try{
+    await connect;
+    socket.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true}}));
+    return await Promise.race([result,sleep(3000).then(()=>{throw new Error('worker evaluation timed out');})]);
+  }finally{socket.close();}
+};
+const worker=async version=>{
+  const deadline=Date.now()+45000;
+  while(Date.now()<deadline){
+    const list=await fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json()).catch(()=>[]);
+    for(const target of list){
+      if(target.type!=='service_worker'||!target.url.endsWith('/background.js'))continue;
+      try{
+        const actual=await cdp(target,'chrome.runtime.getManifest().version');
+        if(actual===version)return target;
+      }catch{}
     }
-  },3000);
-  let updated;
-  try { updated=await Promise.race([waitWorker(newVersion),quit.then(()=>null)]); }
-  finally {clearInterval(diagnostic);}
-  if(updated) {
-    const sentinel=await updated.evaluate(async()=> (await chrome.storage.local.get('connectCIData')).connectCIData);
+    await sleep(250);
+  }
+  throw new Error('Chromium worker did not load '+version);
+};
+try{
+  const old=await worker(oldVersion);
+  await cdp(old,'(async()=>{await chrome.storage.local.set({connectCIData:"preserve"});await ensureUpdatePeer();return true;})()');
+  console.log('Old Chrome worker initialized; DevTools detached');
+  // The actual updater must complete and independently acknowledge the new
+  // worker BEFORE we attach CDP to it to inspect preserved extension data.
+  let verify=false;
+  await Promise.race([quit,(async()=>{
+    while(!quitting){
+      try{await fs.stat(path.join(data,'chrome-verify-request'));verify=true;return;}catch{}
+      await sleep(250);
+    }
+  })()]);
+  if(verify){
+    const updated=await worker(newVersion);
+    const sentinel=await cdp(updated,'(async()=> (await chrome.storage.local.get("connectCIData")).connectCIData)()');
     if(sentinel!=='preserve')throw new Error('Chrome extension storage changed');
     await fs.writeFile(path.join(data,'chrome-confirmed'),'ok');
+    console.log('New Chrome worker and retained storage independently confirmed');
+    await quit;
   }
-  await quit;
-} finally { await context.close(); }
+}finally{
+  // Shut down only the browser process created by this isolated test.
+  if(chrome.exitCode===null){
+    try{
+      const browserTarget=await fetch('http://127.0.0.1:'+port+'/json/version').then(r=>r.json());
+      const socket=new WebSocket(browserTarget.webSocketDebuggerUrl);
+      await new Promise(resolve=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',resolve,{once:true});});
+      if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({id:1,method:'Browser.close'}));
+      socket.close();
+    }catch{}
+    await Promise.race([new Promise(r=>chrome.once('exit',r)),sleep(5000)]);
+    if(chrome.exitCode===null)chrome.kill();
+  }
+}

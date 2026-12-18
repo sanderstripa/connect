@@ -238,7 +238,10 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 		if e != nil || state.ExtensionVersion != updates.AppVersion || state.HostVersion != updates.AppVersion {
 			t.Fatalf("updated browser worker not confirmed: %v %v", state, e)
 		}
-		until := time.Now().Add(15 * time.Second)
+		if e = os.WriteFile(filepath.Join(dataDir, "chrome-verify-request"), []byte("verify"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		until := time.Now().Add(45 * time.Second)
 		for {
 			if _, e = os.Stat(filepath.Join(dataDir, "chrome-confirmed")); e == nil {
 				break
