@@ -17,3 +17,5 @@ func platformPreviousApp() string { return "" }
 func prepareCachedAppPackage(context.Context, string, func(int64, int64)) (*updates.AppPackage, error) {
 	return nil, nil
 }
+
+func readPlatformUpdateFailure() string { return "" }

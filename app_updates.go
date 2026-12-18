@@ -76,7 +76,16 @@ func (a *App) GetApplicationUpdateProgress() (updates.AppUpdateProgress, error) 
 		err := a.remote.call("GetApplicationUpdateProgress", nil, &p)
 		return p, err
 	}
-	return a.appUpdate.Status(), nil
+	p := a.appUpdate.Status()
+	if p.Phase == "available" {
+		a.updateFailureOnce.Do(func() {
+			if message := readPlatformUpdateFailure(); message != "" {
+				p.Phase = "failed"
+				p.Error = message
+			}
+		})
+	}
+	return p, nil
 }
 func (a *App) PrepareApplicationUpdate(version string) error {
 	if a.remote != nil {

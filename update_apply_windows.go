@@ -451,6 +451,23 @@ func applyStagedApplication(root string) error {
 			cancel()
 			cause = errors.Join(cause, e)
 		}
+		// Record a transient failure for the relaunched old interface. The
+		// write uses the original user token, not privileged arbitrary paths.
+		_ = withOriginalUser(token, func() error {
+			dir, e := os.UserConfigDir()
+			if e != nil {
+				return e
+			}
+			dir = filepath.Join(dir, "connect-app")
+			if e = os.MkdirAll(dir, 0700); e != nil {
+				return e
+			}
+			message := []byte(cause.Error())
+			if len(message) > 8192 {
+				message = message[:8192]
+			}
+			return os.WriteFile(filepath.Join(dir, "application-update-error.txt"), message, 0600)
+		})
 		if e := launchUpdatedApplicationWithHelper(spec.Executable, oldHelper, token, updates.AppVersion); e != nil {
 			return errors.Join(cause, e)
 		}
@@ -481,4 +498,53 @@ func applyStagedApplication(root string) error {
 		return fail(err)
 	}
 	return transaction.Commit()
+}
+
+// Read the restart error using the UI user's token. A medium-integrity
+// process cannot use a link in its profile to read elevated-only files.
+func readPlatformUpdateFailure() string {
+	ui, _, err := appUpdateProcessIDs()
+	if err != nil {
+		return ""
+	}
+	exe, err := updateUIExecutable(ui)
+	if err != nil {
+		return ""
+	}
+	token, err := captureUpdateUIToken(ui, exe)
+	if err != nil {
+		return ""
+	}
+	defer token.Close()
+	var message string
+	_ = withOriginalUser(token, func() error {
+		root, err := os.UserConfigDir()
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(root, "connect-app", "application-update-error.txt")
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 8192 {
+			return errors.New("invalid restart error record")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if len(data) > 8192 {
+			return errors.New("invalid restart error record")
+		}
+		_ = f.Close()
+		if err = os.Remove(path); err != nil {
+			return err
+		}
+		message = string(data)
+		return nil
+	})
+	return message
 }

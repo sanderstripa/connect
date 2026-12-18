@@ -445,6 +445,12 @@ onMounted(async () => {
     await document.fonts.ready;
     await Events.Emit("main:ready", { dark: document.documentElement.dataset.theme === "dark" });
   }
+  void Call.ByName("main.App.GetApplicationUpdateProgress")
+    .then((progress) => {
+      const result = progress as {phase?:string;error?:string};
+      if (result?.phase === "failed" && result.error) showError(result.error);
+    })
+    .catch(() => { /* regular startup errors are reported by reload */ });
   void Call.ByName("main.App.GetUpdateStatus", "app", false, false)
     .then((info) => { appVersion.value = (info as {installed:string}).installed; })
     .catch(() => { appVersion.value = "—"; });

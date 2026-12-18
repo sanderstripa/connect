@@ -19,12 +19,13 @@ import (
 
 // App struct
 type App struct {
-	backend      *core.Backend
-	appUpdate    updates.AppUpdateJob
-	remote       *networkClient
-	shutdownOnce sync.Once
-	vpnListener  io.Closer
-	ready        chan struct{}
+	backend           *core.Backend
+	appUpdate         updates.AppUpdateJob
+	updateFailureOnce sync.Once
+	remote            *networkClient
+	shutdownOnce      sync.Once
+	vpnListener       io.Closer
+	ready             chan struct{}
 
 	runtimeFS   fs.FS
 	runtimeRoot string
