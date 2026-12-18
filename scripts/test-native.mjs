@@ -66,7 +66,8 @@ try{
  assert.equal(desktopRunning,true,'a failed candidate must preserve the desktop route');
  const transferred=await request('connect',{confirmed:true,probeURL:'http://127.0.0.1:'+targetPort+'/health'});
  assert.equal(transferred.connected,true);
- assert.match((await callBrowserPeer('prepare-update:9.9.9')).error,/disconnected/);
+ // A worker that acknowledges without stopping the actual core must still be rejected.
+ assert.match((await callBrowserPeer('prepare-update:9.9.9')).error,/did not stop/);
  assert.equal(transferred.desktopRunning,false);
  assert.ok(desktopCommands.includes('release'));
  await socksRequest();

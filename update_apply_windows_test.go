@@ -230,6 +230,9 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	done = true
+	if failure, e := os.ReadFile(filepath.Join(root, "failure.txt")); e == nil {
+		t.Fatalf("application restart failed: %s", failure)
+	}
 	if liveChrome {
 		state, e := contactVPNPeer("browser", "status", time.Second)
 		if e != nil || state.ExtensionVersion != updates.AppVersion || state.HostVersion != updates.AppVersion {

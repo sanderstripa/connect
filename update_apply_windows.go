@@ -206,6 +206,10 @@ func (a *App) preparePlatformUpdate(ctx context.Context, p *updates.AppPackage) 
 	if err != nil {
 		return nil, err
 	}
+	if err = cachePreviousApplication(root, exe, version); err != nil {
+		_ = os.RemoveAll(root)
+		return nil, err
+	}
 	return func() error {
 		unlock, err := lockVPNTransition()
 		if err != nil {

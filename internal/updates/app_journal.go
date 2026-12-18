@@ -171,3 +171,10 @@ func recoverAppJournalWithAccess(dir string, allowed map[string]bool, access App
 	}
 	return nil
 }
+
+// AppJournalCommitted is used by the platform to select only the previous
+// package of a completed, verified update, not an interrupted transaction.
+func AppJournalCommitted(dir string) (bool, error) {
+	j, err := loadAppJournal(dir)
+	return j.Committed, err
+}

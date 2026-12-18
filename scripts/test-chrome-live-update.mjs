@@ -24,12 +24,20 @@ try {
     }
     throw new Error('Chrome worker did not load '+version);
   };
+  context.on('serviceworker', worker=>console.log('Connect worker spawned:',worker.url()));
   const old = await waitWorker(oldVersion);
   await old.evaluate(async()=> {
     await chrome.storage.local.set({connectCIData:'preserve'});
     await ensureUpdatePeer();
   });
-  const updated=await Promise.race([waitWorker(newVersion),quit.then(()=>null)]);
+  const diagnostic=setInterval(async()=>{
+    for(const worker of context.serviceWorkers()){
+      try { console.log('Connect Chrome update state:',await worker.evaluate(async()=>({version:chrome.runtime.getManifest().version,pending:(await chrome.storage.local.get('connectPendingAppUpdate')).connectPendingAppUpdate,port:!!port,closing,updatePolling}))); }catch(e){console.log('worker query:',e.message);}
+    }
+  },3000);
+  let updated;
+  try { updated=await Promise.race([waitWorker(newVersion),quit.then(()=>null)]); }
+  finally {clearInterval(diagnostic);}
   if(updated) {
     const sentinel=await updated.evaluate(async()=> (await chrome.storage.local.get('connectCIData')).connectCIData);
     if(sentinel!=='preserve')throw new Error('Chrome extension storage changed');

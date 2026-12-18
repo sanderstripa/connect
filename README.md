@@ -34,7 +34,7 @@ Open **Settings → Updates** to inspect installed versions, check each componen
 
 Downloads require GitHub-published SHA-256 digests. Components are installed into immutable per-user slots in `%APPDATA%\connect-components`, shared by the desktop app and Chrome helper. The selected version takes effect on the next connection. Local rollback restores the previous files without downloading them again, including after restarting Connect. Component selections survive application updates.
 
-Application updates launch the normal Windows installer after Connect closes. Installed copies cache their current installer for offline rollback. Older published versions can also be selected after a release check when no local backup exists. Disable the Connect extension on `chrome://extensions` while replacing the application, then reload and re-enable it after installation.
+Application updates from a version that implements coordinated updates are downloaded and prepared in Connect, then applied through **Restart application** without a graphical installer. The native host and loaded Chrome worker must confirm the new version. Installed copies retain a verified previous package for offline rollback. Older published releases can also be selected after a release check. When moving from 1.5.2 or earlier, download the new release once using the existing distribution method; those older versions cannot execute the new update protocol.
 
 
 Xray and Sudoku are checked against their upstream releases. Geo includes both [GeoIP and GeoSite databases](https://github.com/Loyalsoldier/v2ray-rules-dat). Missing or unverifiable version information is shown as a file hash.
@@ -59,7 +59,7 @@ The extension and application share version 0.2.6. Closing the last normal or po
 
 Chrome starts its own local helper, so the desktop window can remain closed. Browser profiles are stored independently in `%APPDATA%\connect-chrome`. The helper does not change Windows proxy settings, DNS or routes.
 
-Enable the Chrome component in the installer. It opens `chrome://extensions` and copies the extension folder path. Enable **Developer mode**, choose **Load unpacked**, and select `C:\Program Files\Connect\ChromeExtension`. After updating, reload Connect once on that page. Existing profiles are preserved. Chrome Web Store distribution is not included.
+Enable the Chrome component in the installer. It opens `chrome://extensions` and copies the extension folder path. Enable **Developer mode**, choose **Load unpacked**, and select `C:\Program Files\Connect\ChromeExtension`. Subsequent coordinated updates reload the installed worker automatically; existing profiles are preserved. Chrome Web Store distribution is not included.
 
 The extension handles proxy-compatible Chrome traffic, rather than whole-device traffic. WebRTC UDP outside the proxy is disabled while enabled. If the helper or connection fails, the proxy remains in place to prevent a silent return to direct browsing; Connect retries, or you can explicitly disconnect. All protocols require the installed native helper.
 

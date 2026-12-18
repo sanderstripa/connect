@@ -424,7 +424,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 		b.addLog("info", "timing", fmt.Sprintf("VPN start operation elapsed: %s", time.Since(operationStarted)))
 	}()
 	b.mu.RLock()
-	stale := !b.coreProc.IsRunning() && b.routeState != nil
+	stale := b.routeState != nil && (!b.coreProc.IsRunning() || (!b.state.Running && !b.startChecking && !b.coreSwitching))
 	b.mu.RUnlock()
 	if stale {
 		if err := b.StopProxy(); err != nil {

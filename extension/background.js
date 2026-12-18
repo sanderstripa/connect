@@ -195,14 +195,14 @@ async function checkPendingAppUpdate(){
   }else if(!item.attempted){
    // A one-shot native request avoids holding the executable open while
    // the desktop updater is trying to replace it.
-   const response=await chrome.runtime.sendNativeMessage(HOST,{id:1,action:'version',extensionVersion:version});
+   const response=await chrome.runtime.sendNativeMessage(HOST,{id:1,action:'probe-version',extensionVersion:version});
    if(response?.ok&&response.hostVersion===item.version){
     await chrome.storage.local.set({[UPDATE_KEY]:{...item,attempted:true}});
     chrome.runtime.reload();
     return;
    }
   }
- }catch(e){/* The native host is expected to be unavailable during replacement. */}
+ }catch(e){console.debug('Connect update host not ready:',e.message);}
  finally{updatePolling=false;}
  scheduleAppUpdateCheck(2000);
 }

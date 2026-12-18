@@ -17,7 +17,13 @@ func (a *App) GetUpdateStatus(id string, check, preview bool) (updates.Component
 		e := a.remote.call("GetUpdateStatus", []any{id, check, preview}, &result)
 		return result, e
 	}
-	return a.backend.GetUpdateStatus(id, check, preview)
+	result, err := a.backend.GetUpdateStatus(id, check, preview)
+	if id == "app" && err == nil {
+		if previous := platformPreviousApp(); previous != "" {
+			result.Previous = previous
+		}
+	}
+	return result, err
 }
 func (a *App) UpdateComponent(id, version string) (updates.Result, error) {
 	if id == "app" {
@@ -86,7 +92,13 @@ func (a *App) PrepareApplicationUpdate(version string) error {
 	m := updates.New(filepath.Join(root, "connect-components"), nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	return a.appUpdate.Prepare(ctx, version, m.PrepareAppPackage, a.preparePlatformUpdate)
+	download := func(ctx context.Context, version string, progress func(int64, int64)) (*updates.AppPackage, error) {
+		if p, err := prepareCachedAppPackage(ctx, version, progress); p != nil || err != nil {
+			return p, err
+		}
+		return m.PrepareAppPackage(ctx, version, progress)
+	}
+	return a.appUpdate.Prepare(ctx, version, download, a.preparePlatformUpdate)
 }
 func (a *App) RestartApplicationUpdate() error {
 	var err error

@@ -28,6 +28,14 @@ jobs:
         id: appbuild
         shell: pwsh
         run: ./scripts/build-windows.ps1
+      - name: Measure real Windows TUN connect and disconnect
+        id: tunbudget
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          CONNECT_TEST_TUN_TRANSITIONS: '1'
+        run: go test ./internal/core -run '^TestLiveWindowsTunTransitionBudget$' -count=1 -v -timeout 4m
       - name: Compare packaged components with stable upstream releases
         shell: pwsh
         env:
@@ -90,7 +98,7 @@ jobs:
         run: |
           go build -tags production -trimpath -buildvcs=false "-ldflags=-w -s -H windowsgui -X github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates.AppVersion=0.0.1" -o build/bin/Connect-CI-Old.exe .
           if ($LASTEXITCODE) { throw 'Old updater fixture build failed' }
-          go test . -run '^TestPackagedApplicationProtectedRestart$' -count=1 -timeout 5m
+          go test . -run '^TestPackagedApplicationProtectedRestart$' -count=1 -v -timeout 5m
           if ($LASTEXITCODE) { throw 'Live application/Chrome update test failed' }
       - name: Verify compiled application and installer icons
         shell: pwsh
@@ -124,13 +132,10 @@ jobs:
             build/windows/installer.ico
             build/tray/tray-*.ico
           if-no-files-found: error
-      - name: Measure real Windows TUN connect and disconnect
-        if: always() && steps.appbuild.outcome == 'success'
+      - name: Enforce real Windows TUN acceptance
+        if: always() && steps.tunbudget.outcome != 'success'
         shell: pwsh
-        timeout-minutes: 5
-        env:
-          CONNECT_TEST_TUN_TRANSITIONS: '1'
-        run: go test ./internal/core -run '^TestLiveWindowsTunTransitionBudget$' -count=1 -v -timeout 4m
+        run: throw 'Real Windows TUN acceptance failed; release is blocked'
       - name: Publish verified release
         if: success() && github.event_name == 'push'
         shell: pwsh

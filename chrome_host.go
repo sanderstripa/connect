@@ -100,6 +100,19 @@ func runChromeHost() bool {
 	if os.Args[1] != chromeOrigin {
 		return true
 	}
+	// One-shot updater probes only need the compiled version. Do not start
+	// a backend, register a peer, or acquire the browser-session lock for
+	// these requests; Chrome closes the process after the response.
+	var first chromeRequest
+	if err := readNativeMessage(os.Stdin, &first); err != nil {
+		return true
+	}
+	if first.Action == "probe-version" {
+		if validExtensionVersion(first.ExtensionVersion) {
+			_ = writeNativeMessage(os.Stdout, chromeResponse{ID: first.ID, OK: true, HostVersion: updates.AppVersion, ExtensionVersion: first.ExtensionVersion})
+		}
+		return true
+	}
 	unlock, e := lockChromeHelper()
 	if e != nil {
 		writeNativeMessage(os.Stdout, chromeResponse{Error: e.Error()})
@@ -288,9 +301,11 @@ func runChromeHost() bool {
 			}
 		}
 	}()
-	for {
+	for initial := true; ; initial = false {
 		var req chromeRequest
-		if e := readNativeMessage(os.Stdin, &req); e != nil {
+		if initial {
+			req = first
+		} else if e := readNativeMessage(os.Stdin, &req); e != nil {
 			return true
 		}
 		if req.ExtensionVersion != "" {
