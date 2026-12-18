@@ -171,7 +171,7 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 		until := time.Now().Add(60 * time.Second)
 		for {
 			state, e := contactVPNPeer("browser", "status", time.Second)
-			if e == nil && state.ExtensionVersion == oldVersion && state.HostVersion == oldVersion {
+			if _, readyErr := os.Stat(filepath.Join(dataDir, "chrome-fixture-ready")); readyErr == nil && e == nil && state.ExtensionVersion == oldVersion && state.HostVersion == oldVersion {
 				break
 			}
 			if time.Now().After(until) {

@@ -4,12 +4,16 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 const [extension, data, oldVersion, newVersion] = process.argv.slice(2);
 const profile=path.join(data,'chrome-profile');
-await fs.mkdir(profile,{recursive:true});
+await fs.mkdir(path.join(profile,'Default'),{recursive:true});
+// Seed only a brand-new test profile with the user's documented developer-mode
+// installation setting; the product never edits browser preferences.
+await fs.writeFile(path.join(profile,'Default','Preferences'),JSON.stringify({extensions:{ui:{developer_mode:true}}}),{flag:'wx'});
 // Launch a normal Chromium process. Do not leave a DevTools debugger
 // attached to the worker while it reloads: that changes MV3 lifetime.
 const chrome=spawn(chromium.executablePath(),[
   '--user-data-dir='+profile,'--remote-debugging-port=0',
   '--disable-extensions-except='+extension,'--load-extension='+extension,
+  '--enable-unsafe-extension-debugging', // CFT command-line loader, test only
   '--no-first-run','--no-default-browser-check','chrome://extensions/'
 ],{stdio:['ignore','ignore','pipe'],windowsHide:false});
 chrome.stderr.on('data',data=>{if(/extension|native messaging/i.test(String(data)))process.stderr.write(data);});
@@ -51,26 +55,9 @@ const cdp=async (target,expression)=>{
   }finally{socket.close();}
 };
 const targets=()=>fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json()).catch(()=>[]);
-// Chrome 134+ disables command-line-loaded extensions when runtime.reload()
-// is called outside developer mode. Match the user's actual Load unpacked
-// installation, which requires developer mode. Only this disposable profile
-// is changed; never enable developer mode in the production updater.
-let management;
-for(let attempts=0;attempts<40;attempts++){
-  management=(await targets()).find(t=>t.type==='page'&&t.url.startsWith('chrome://extensions'));
-  if(management){
-    try{
-      const enabled=await cdp(management,`(async()=>{
-        await chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true});
-        return (await chrome.developerPrivate.getProfileConfiguration()).inDeveloperMode;
-      })()`);
-      if(enabled)break;
-    }catch{}
-  }
-  management=null;await sleep(250);
-}
-if(!management)throw new Error('Disposable browser developer mode was not enabled');
-console.log('Disposable Chrome profile matches Load unpacked developer mode');
+// The CFT-only command-line installation has a separate Chromium debugging
+// safeguard from the regular Load unpacked UI. Do not carry that switch into
+// any shipped application or browser launch path.
 const worker=async version=>{
   const deadline=Date.now()+45000;
   while(Date.now()<deadline){
@@ -89,6 +76,7 @@ const worker=async version=>{
 try{
   const old=await worker(oldVersion);
   await cdp(old,'(async()=>{await chrome.storage.local.set({connectCIData:"preserve"});await ensureUpdatePeer();return true;})()');
+  await fs.writeFile(path.join(data,'chrome-fixture-ready'),'ok');
   console.log('Old Chrome worker initialized; DevTools detached');
   // The actual updater must complete and independently acknowledge the new
   // worker BEFORE we attach CDP to it to inspect preserved extension data.
@@ -107,7 +95,7 @@ try{
     console.log('New Chrome worker and retained storage independently confirmed');
     await quit;
   }else{
-    try{console.log('Chrome extension diagnostic:',await cdp(management,`(async()=> (await chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true})).filter(x=>x.id==='gmhibjohmhkchkongeibochdfidjiiic').map(x=>({version:x.version,state:x.state,disableReasons:x.disableReasons,runtimeErrors:x.runtimeErrors,manifestErrors:x.manifestErrors})))()`));}catch(e){console.log('Chrome diagnostic unavailable:',e.message);}
+    try{const management=(await targets()).find(t=>t.type==='page'&&t.url.startsWith('chrome://extensions'));if(!management)throw new Error('extensions page not available');console.log('Chrome extension diagnostic:',await cdp(management,`(async()=> (await chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true})).filter(x=>x.id==='gmhibjohmhkchkongeibochdfidjiiic').map(x=>({version:x.version,state:x.state,disableReasons:x.disableReasons,runtimeErrors:x.runtimeErrors,manifestErrors:x.manifestErrors})))()`));}catch(e){console.log('Chrome diagnostic unavailable:',e.message);}
   }
 }finally{
   // Shut down only the browser process created by this isolated test.
