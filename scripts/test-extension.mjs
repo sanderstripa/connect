@@ -160,17 +160,17 @@ test('native messages carry the running extension version, not a file version',a
  assert.equal(h.requests[0].extensionVersion,'1.5.3');
 });
 
-test('update preparation refuses to interrupt a protected Chrome VPN',async()=>{
+test('explicit application restart stops active Chrome VPN before acknowledging',async()=>{
  const h=harness();
  await h.send('connect');
  h.listeners.port.receive({event:'prepare-update',updateId:20,updateVersion:'1.5.4'});
  await settle();
  const ack=h.requests.find(m=>m.action==='update-ack');
- assert.match(ack.updateError,/disconnected/);
- assert.equal(h.storage.desired,true);
- assert.equal(h.changes.filter(c=>c[0]==='clear').length,0);
+ assert.equal(ack.updateError,'');
+ assert.equal(h.storage.desired,false);
+ assert.equal(h.changes.filter(c=>c[0]==='clear').length,1);
  assert.equal(h.reloads,0);
- assert.equal(h.local.connectPendingAppUpdate,undefined);
+ assert.equal(h.local.connectPendingAppUpdate.released,false);
 });
 
 test('idle update closes native port and reloads only when the expected host is installed',async()=>{

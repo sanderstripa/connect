@@ -135,19 +135,29 @@ const initialized=(async()=>{
  await chrome.action.setPopup({popup:''});
 })();
 // The desktop first asks the running worker to enter an idle update window.
-// The proxy is never cleared and an active/fail-closed VPN is never released
-// by this protocol. The new host must report the expected compiled version
+// The explicit desktop restart action also requests a normal VPN disconnect.
+// If disconnect fails, restore fail-closed state and reject the restart.
+// The new host must report the expected compiled version
 // before the worker reloads its own extension.
 function validUpdateVersion(version){return typeof version==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version);}
 async function handleAppUpdateEvent(current,message){
  if(port!==current||closing||!validUpdateVersion(message.updateVersion))return;
  const previous=(await chrome.storage.local.get(UPDATE_KEY))[UPDATE_KEY];
  if(message.event==='prepare-update'){
-  const {desired}=await chrome.storage.session.get('desired');
+  const {desired,desiredNodeId}=await chrome.storage.session.get(['desired','desiredNodeId']);
   let error='';
-  if(desired||snapshot.connected||snapshot.busy||pending.size)error='Chrome VPN must be disconnected before updating';
+  if(snapshot.busy||pending.size)error='Chrome VPN operation is still in progress';
   else if(previous&&Date.now()<previous.deadline)error='Chrome update already pending';
-  else await chrome.storage.local.set({[UPDATE_KEY]:{version:message.updateVersion,id:message.updateId,deadline:Date.now()+120000,released:false}});
+  else {
+   try {
+    if(desired||snapshot.connected)await disconnect();
+    await chrome.storage.local.set({[UPDATE_KEY]:{version:message.updateVersion,id:message.updateId,deadline:Date.now()+120000,released:false}});
+   }catch(e){
+    error=e.message;
+    if(desired){await chrome.storage.session.set({desired:true,desiredNodeId});await setProxy().catch(console.error);}
+   }
+   await publish(error);
+  }
   if(port===current)current.postMessage({action:'update-ack',updateId:message.updateId,updateError:error,extensionVersion:chrome.runtime.getManifest().version});
   return;
  }

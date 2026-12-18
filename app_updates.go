@@ -76,8 +76,8 @@ func (a *App) PrepareApplicationUpdate(version string) error {
 	if a.remote != nil {
 		return a.remote.call("PrepareApplicationUpdate", []any{version}, nil)
 	}
-	if a.backend == nil || a.backend.GetState().Running {
-		return fmt.Errorf("Disconnect VPN before updating the application")
+	if a.backend == nil {
+		return fmt.Errorf("Application backend is unavailable")
 	}
 	root, err := os.UserConfigDir()
 	if err != nil {

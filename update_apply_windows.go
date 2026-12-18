@@ -212,15 +212,14 @@ func (a *App) preparePlatformUpdate(ctx context.Context, p *updates.AppPackage) 
 			return err
 		}
 		defer unlock()
-		if a.backend.GetState().Running {
-			return errors.New("Disconnect VPN before restarting the application")
+		if state := a.backend.GetState(); state.Running || state.CoreRunning || state.TunRunning {
+			if err := a.backend.StopProxy(); err != nil {
+				return fmt.Errorf("restore network before restarting: %w", err)
+			}
 		}
 		state, err := contactVPNPeer("browser", "status", 2*time.Second)
 		if err != nil {
 			return err
-		}
-		if state.Running {
-			return errors.New("Disconnect Chrome VPN before restarting the application")
 		}
 		var lease *chromeUpdateLease
 		if state.ExtensionVersion != "" {
@@ -418,6 +417,20 @@ func applyStagedApplication(root string) error {
 		newHelper = filepath.Join(root, spec.Package, "Connect.exe")
 	}
 	fail := func(cause error) error {
+		// If Chrome has already loaded the replacement, release its native
+		// host before rolling the application and extension back together.
+		var reverse *chromeUpdateLease
+		if spec.Browser {
+			if peer, e := contactVPNPeer("browser", "status", time.Second); e == nil && peer.ExtensionVersion == spec.Version && spec.Version != oldVersion {
+				reverse, e = prepareChromeUpdate(oldVersion, contactVPNPeer)
+				if e == nil {
+					e = reverse.Release()
+				}
+				if e != nil {
+					return errors.Join(cause, fmt.Errorf("prepare Chrome rollback: %w", e))
+				}
+			}
+		}
 		if transaction != nil {
 			if e := transaction.Rollback(); e != nil {
 				return errors.Join(cause, e)
@@ -427,6 +440,12 @@ func applyStagedApplication(root string) error {
 			if e := key.SetStringValue("DisplayVersion", oldVersion); e != nil {
 				return errors.Join(cause, e)
 			}
+		}
+		if reverse != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			e := reverse.WaitVerified(ctx)
+			cancel()
+			cause = errors.Join(cause, e)
 		}
 		if e := launchUpdatedApplicationWithHelper(spec.Executable, oldHelper, token, updates.AppVersion); e != nil {
 			return errors.Join(cause, e)

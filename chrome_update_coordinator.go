@@ -26,9 +26,6 @@ func prepareChromeUpdate(version string, contact chromeUpdateContact) (*chromeUp
 	if err != nil {
 		return nil, err
 	}
-	if state.Running {
-		return nil, errors.New("Chrome VPN is active")
-	}
 	if !validExtensionVersion(state.ExtensionVersion) || !validExtensionVersion(state.HostVersion) {
 		return nil, errors.New("running Chrome extension has not reported its version")
 	}
@@ -36,7 +33,7 @@ func prepareChromeUpdate(version string, contact chromeUpdateContact) (*chromeUp
 	if err != nil {
 		return nil, err
 	}
-	if response.ExtensionVersion != state.ExtensionVersion || response.HostVersion != state.HostVersion {
+	if response.Running || response.ExtensionVersion != state.ExtensionVersion || response.HostVersion != state.HostVersion {
 		_, _ = contact("browser", "cancel-update:"+version, 2*time.Second)
 		return nil, errors.New("Chrome worker changed during update preparation")
 	}

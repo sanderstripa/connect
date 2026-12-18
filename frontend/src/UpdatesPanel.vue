@@ -119,12 +119,11 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
    <label v-if="items[id]?.releases?.length" class="release-label">{{text('Доступные версии','Available versions')}}
     <span class="ui-select-field"><select class="ui-select" v-model="selected[id]" :disabled="blocked" :aria-label="name(id)+' '+text('версия','version')"><option v-for="release in items[id].releases" :key="release.version" :value="release.version">{{release.version}}{{release.prerelease?text(' · предварительная',' · pre-release'):''}}</option></select><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
    </label>
-   <AppUpdateActions v-if="id==='app'" :phase="appPhase" :language="language" :downloaded="progress.downloaded" :total="progress.total" :can-update="!blocked&&!!selected[id]&&!running" :can-rollback="!blocked&&!!previousApp&&!running" :installed="sameVersion(id)" :previous="previousApp" @update="install(id,selected[id])" @rollback="rollback(id)" @restart="restartApp"/>
+   <AppUpdateActions v-if="id==='app'" :phase="appPhase" :language="language" :downloaded="progress.downloaded" :total="progress.total" :can-update="!blocked&&!!selected[id]" :can-rollback="!blocked&&!!previousApp" :installed="sameVersion(id)" :previous="previousApp" @update="install(id,selected[id])" @rollback="rollback(id)" @restart="restartApp"/>
    <div v-else class="update-actions">
     <button class="primary" :disabled="!!working||!selected[id]||sameVersion(id)||(id==='app'&&running)" @click="install(id,selected[id])">{{sameVersion(id)?text('Уже установлено','Already installed'):text('Установить','Install')}}</button>
     <button class="secondary" :disabled="!!working||!(id==='app'?previousApp:items[id]?.previous)||(id==='app'&&running)" @click="rollback(id)">{{text('Откат','Roll back')}}<span v-if="id==='app'?previousApp:items[id]?.previous"> · {{id==='app'?previousApp:items[id].previous}}</span></button>
    </div>
-   <p v-if="id==='app'&&running" class="hint">{{text('Для обновления приложения отключите VPN.','Disconnect VPN to update the application.')}}</p>
   </article>
   <p v-if="notice" class="hint" role="status">{{notice}}</p>
  </section>

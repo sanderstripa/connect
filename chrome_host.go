@@ -140,8 +140,8 @@ func runChromeHost() bool {
 		state := browserSnapshot(b)
 		if strings.HasPrefix(command, "prepare-update:") {
 			version := strings.TrimPrefix(command, "prepare-update:")
-			if !validExtensionVersion(version) || state.Connected {
-				return vpnPeerState{}, errors.New("browser VPN must be disconnected before updating")
+			if !validExtensionVersion(version) {
+				return vpnPeerState{}, errors.New("invalid browser update version")
 			}
 			versionMu.Lock()
 			loaded := loadedExtensionVersion
@@ -175,9 +175,13 @@ func runChromeHost() bool {
 			}
 			updateMu.Lock()
 			updateAck = nil
+			running := browserSnapshot(b).Connected
+			if result == nil && running {
+				result = errors.New("browser VPN did not stop for application restart")
+			}
 			updatePrepared = result == nil
 			updateMu.Unlock()
-			return vpnPeerState{HostVersion: updates.AppVersion, ExtensionVersion: loaded}, result
+			return vpnPeerState{Running: running, HostVersion: updates.AppVersion, ExtensionVersion: loaded}, result
 		}
 		if strings.HasPrefix(command, "release-update:") {
 			version := strings.TrimPrefix(command, "release-update:")
