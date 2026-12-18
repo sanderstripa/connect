@@ -35,6 +35,7 @@ jobs:
         timeout-minutes: 5
         env:
           CONNECT_TEST_TUN_TRANSITIONS: '1'
+          CONNECT_TEST_TUN_CLICKS: '1'
         run: go test ./internal/core -run '^TestLiveWindowsTunTransitionBudget$' -count=1 -v -timeout 4m
       - name: Compare packaged components with stable upstream releases
         shell: pwsh

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -49,8 +50,8 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("APPDATA", t.TempDir())
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("APPDATA", fixtureDataDir(t))
+	t.Setenv("LOCALAPPDATA", fixtureDataDir(t))
 	bridge, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -145,6 +146,49 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 		t.Logf("%s real VPN: connect=%s disconnect=%s", mode, connected, disconnected)
 		if connected > 3*time.Second || disconnected > 3*time.Second {
 			t.Errorf("%s exceeded 3 second budget: connect=%s disconnect=%s", mode, connected, disconnected)
+		}
+	}
+
+	// Measure the actual packaged UI button path as well, including Wails
+	// events/RPC, state refresh and the visible connected/disconnected state.
+	if os.Getenv("CONNECT_TEST_TUN_CLICKS") == "1" && !t.Failed() {
+		if err = b.SetRoutingMode("global"); err != nil {
+			t.Fatal(err)
+		}
+		b.Shutdown()
+		debugPort := unusedSwitchPort(t)
+		repo, err := filepath.Abs("../..")
+		if err != nil {
+			t.Fatal(err)
+		}
+		exe := filepath.Join(repo, "build", "bin", "Connect.exe")
+		app := exec.Command(exe)
+		app.Dir = filepath.Dir(exe)
+		app.Env = append(os.Environ(), fmt.Sprintf("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=%d", debugPort))
+		if err = app.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- app.Wait() }()
+		defer func() {
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				_ = app.Process.Kill()
+				<-done
+			}
+			if err = b.recoverWindowsRouteCheckpoint(); err != nil {
+				t.Errorf("restore network after GUI fixture: %v", err)
+			}
+		}()
+		clickCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(clickCtx, "node", filepath.Join(repo, "scripts", "test-windows-vpn-click.mjs"), fmt.Sprint(debugPort))
+		cmd.Dir = repo
+		raw, err := cmd.CombinedOutput()
+		t.Logf("%s", raw)
+		if err != nil {
+			t.Fatalf("real WebView connection check: %v", err)
 		}
 	}
 }
@@ -252,4 +296,26 @@ func servePhysicalFixtureSOCKS(c net.Conn, physical int, dnsServer string) {
 	_ = c.Close()
 	_ = upstream.Close()
 	<-done
+}
+
+func fixtureDataDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "connect-tun-ci-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		until := time.Now().Add(20 * time.Second)
+		for {
+			if err = os.RemoveAll(dir); err == nil {
+				return
+			}
+			if time.Now().After(until) {
+				t.Errorf("remove isolated VPN fixture: %v", err)
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	})
+	return dir
 }
