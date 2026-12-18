@@ -10,7 +10,7 @@ await fs.mkdir(profile,{recursive:true});
 const chrome=spawn(chromium.executablePath(),[
   '--user-data-dir='+profile,'--remote-debugging-port=0',
   '--disable-extensions-except='+extension,'--load-extension='+extension,
-  '--no-first-run','--no-default-browser-check','about:blank'
+  '--no-first-run','--no-default-browser-check','chrome://extensions/'
 ],{stdio:['ignore','ignore','pipe'],windowsHide:false});
 chrome.stderr.on('data',data=>{if(/extension|native messaging/i.test(String(data)))process.stderr.write(data);});
 let quitting=false;
@@ -50,10 +50,31 @@ const cdp=async (target,expression)=>{
     return await Promise.race([result,sleep(3000).then(()=>{throw new Error('worker evaluation timed out');})]);
   }finally{socket.close();}
 };
+const targets=()=>fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json()).catch(()=>[]);
+// Chrome 134+ disables command-line-loaded extensions when runtime.reload()
+// is called outside developer mode. Match the user's actual Load unpacked
+// installation, which requires developer mode. Only this disposable profile
+// is changed; never enable developer mode in the production updater.
+let management;
+for(let attempts=0;attempts<40;attempts++){
+  management=(await targets()).find(t=>t.type==='page'&&t.url.startsWith('chrome://extensions'));
+  if(management){
+    try{
+      const enabled=await cdp(management,`(async()=>{
+        await chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true});
+        return (await chrome.developerPrivate.getProfileConfiguration()).inDeveloperMode;
+      })()`);
+      if(enabled)break;
+    }catch{}
+  }
+  management=null;await sleep(250);
+}
+if(!management)throw new Error('Disposable browser developer mode was not enabled');
+console.log('Disposable Chrome profile matches Load unpacked developer mode');
 const worker=async version=>{
   const deadline=Date.now()+45000;
   while(Date.now()<deadline){
-    const list=await fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json()).catch(()=>[]);
+    const list=await targets();
     for(const target of list){
       if(target.type!=='service_worker'||!target.url.endsWith('/background.js'))continue;
       try{
@@ -85,6 +106,8 @@ try{
     await fs.writeFile(path.join(data,'chrome-confirmed'),'ok');
     console.log('New Chrome worker and retained storage independently confirmed');
     await quit;
+  }else{
+    try{console.log('Chrome extension diagnostic:',await cdp(management,`(async()=> (await chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true})).filter(x=>x.id==='gmhibjohmhkchkongeibochdfidjiiic').map(x=>({version:x.version,state:x.state,disableReasons:x.disableReasons,runtimeErrors:x.runtimeErrors,manifestErrors:x.manifestErrors})))()`));}catch(e){console.log('Chrome diagnostic unavailable:',e.message);}
   }
 }finally{
   // Shut down only the browser process created by this isolated test.
