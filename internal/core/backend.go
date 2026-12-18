@@ -317,6 +317,14 @@ func (b *Backend) StartupWithConnect(_ context.Context, connect func(StartReques
 	if runtime.GOOS == "windows" && !b.browserOnly {
 		go warmWindowsRouteWorker()
 		windowsRecoveryErr = b.recoverWindowsRouteCheckpoint()
+		// Prepare bundled cores before the main UI becomes interactive.
+		// StartProxy still checks the actual binaries before launching them.
+		b.mu.Lock()
+		runtimeErr := b.ensureCoreBinariesLocked()
+		b.mu.Unlock()
+		if runtimeErr != nil {
+			b.addLog("warn", "core", fmt.Sprintf("preparing bundled runtime: %v", runtimeErr))
+		}
 	}
 
 	b.mu.Lock()

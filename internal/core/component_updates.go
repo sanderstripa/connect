@@ -82,8 +82,13 @@ func (b *Backend) updateManagerForLocked(only string) (*updates.Manager, error) 
 }
 func (b *Backend) GetUpdateStatus(id string, check, preview bool) (updates.Component, error) {
 	b.mu.Lock()
-	runtimeErr := b.ensureCoreBinariesLocked()
-	m, err := b.updateManagerLocked()
+	var runtimeErr error
+	if id != "app" {
+		runtimeErr = b.ensureCoreBinariesLocked()
+	}
+	// The version shown on window startup depends only on the app.
+	// Avoid taking the VPN operation mutex for unrelated component hashes.
+	m, err := b.updateManagerForLocked(id)
 	b.mu.Unlock()
 	if err != nil {
 		return updates.Component{}, err
