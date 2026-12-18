@@ -49,6 +49,10 @@ func secureUpdateStageRoot() (string, error) {
 			return "", err
 		}
 		if err = windows.CreateDirectory(path, &sa); err == nil {
+			if err = verifyProtectedUpdateRoot(root); err != nil {
+				_ = os.Remove(root)
+				return "", err
+			}
 			return root, nil
 		}
 		if !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
@@ -56,6 +60,65 @@ func secureUpdateStageRoot() (string, error) {
 		}
 	}
 	return "", errors.New("could not create protected update stage")
+}
+
+// Revalidate the privileged root from the independently launched process.
+func verifyProtectedUpdateRoot(root string) error {
+	base, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(filepath.Dir(root), base) {
+		return errors.New("update stage is outside ProgramData")
+	}
+	name := filepath.Base(root)
+	if !strings.HasPrefix(name, updateStagePrefix) || len(name) != len(updateStagePrefix)+32 {
+		return errors.New("invalid update stage name")
+	}
+	if _, err = hex.DecodeString(strings.TrimPrefix(name, updateStagePrefix)); err != nil {
+		return err
+	}
+	if err = checkUpdateDirectoryPath(root); err != nil {
+		return err
+	}
+	sd, err := windows.GetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return err
+	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil || !owner.Equals(admins) {
+		return errors.New("update stage is not administrator-owned")
+	}
+	control, _, err := sd.Control()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+		return errors.New("update stage ACL is not protected")
+	}
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil || acl.AceCount != 2 {
+		return errors.New("unexpected update stage ACL")
+	}
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err = windows.GetAce(acl, i, &ace); err != nil {
+			return err
+		}
+		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return errors.New("unexpected update stage access entry")
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if !sid.Equals(admins) && !sid.Equals(system) {
+			return errors.New("unprivileged update stage access")
+		}
+	}
+	return nil
 }
 
 func checkUpdateDirectoryPath(dir string) error {
