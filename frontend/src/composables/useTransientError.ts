@@ -28,9 +28,10 @@ export function useTransientError() {
 
   // Capture the click without cancelling it. Removing a notification on
   // pointerdown could move the target before its normal click is dispatched.
-  onMounted(() => document.addEventListener('click', dismiss, true));
+  const dismissEvents = ['click', 'auxclick', 'contextmenu'];
+  onMounted(() => dismissEvents.forEach(event => document.addEventListener(event, dismiss, true)));
   onBeforeUnmount(() => {
-    document.removeEventListener('click', dismiss, true);
+    dismissEvents.forEach(event => document.removeEventListener(event, dismiss, true));
     dismiss();
     sources.clear();
   });

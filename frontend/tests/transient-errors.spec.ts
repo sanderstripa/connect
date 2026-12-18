@@ -27,7 +27,13 @@ test('persistent VPN error expires and never blocks the next click', async ({pag
   await expect(alert).toHaveCount(0);
   state.routeSetupError='New route error';
   await expect(alert).toHaveText(/New route error/);
-  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  const settings=page.getByRole('button',{name:'Настройки',exact:true});
+  // Place the notice directly over a functional control and click it.
+  // A capture listener alone cannot make a pointer-blocking overlay transparent.
+  const hit=await settings.boundingBox();
+  if(!hit) throw new Error('Settings button has no bounds');
+  await alert.evaluate((element,rect)=>Object.assign((element as HTMLElement).style,{position:'fixed',left:rect.x+'px',top:rect.y+'px',width:rect.width+'px',height:rect.height+'px',bottom:'auto',right:'auto',margin:'0',padding:'0',zIndex:'10000'}),hit);
+  await settings.click();
   await expect(page.getByRole('button',{name:'Закрыть настройки',exact:true})).toBeVisible();
   await expect(alert).toHaveCount(0);
   const nextReads=reads;

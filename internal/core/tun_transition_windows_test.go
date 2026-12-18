@@ -161,10 +161,10 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		exe := filepath.Join(repo, "build", "bin", "Connect.exe")
+		exe := filepath.Join(repo, "build", "bin", "Connect-CI-Click.exe")
 		app := exec.Command(exe)
 		app.Dir = filepath.Dir(exe)
-		app.Env = append(os.Environ(), fmt.Sprintf("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=%d", debugPort))
+		app.Env = append(os.Environ(), fmt.Sprintf("CONNECT_CI_WEBVIEW_PORT=%d", debugPort))
 		if err = app.Start(); err != nil {
 			t.Fatal(err)
 		}

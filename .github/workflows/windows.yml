@@ -36,7 +36,11 @@ jobs:
         env:
           CONNECT_TEST_TUN_TRANSITIONS: '1'
           CONNECT_TEST_TUN_CLICKS: '1'
-        run: go test ./internal/core -run '^TestLiveWindowsTunTransitionBudget$' -count=1 -v -timeout 4m
+        run: |
+          go build -tags production,connect_ci_click -trimpath -buildvcs=false '-ldflags=-w -s -H windowsgui' -o build/bin/Connect-CI-Click.exe .
+          if ($LASTEXITCODE) { throw 'CI WebView fixture build failed' }
+          go test ./internal/core -run '^TestLiveWindowsTunTransitionBudget$' -count=1 -v -timeout 4m
+          if ($LASTEXITCODE) { throw 'Live Windows transition test failed' }
       - name: Compare packaged components with stable upstream releases
         shell: pwsh
         env:
