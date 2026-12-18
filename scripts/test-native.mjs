@@ -42,6 +42,15 @@ function callBrowserPeer(command){
 }
 await new Promise((resolve,reject)=>{desktop.once('error',reject);desktop.listen(pipe+'desktop',resolve);});
 try{
+ const expectedHostVersion=JSON.parse(fs.readFileSync(path.join(root,'frontend/package.json'),'utf8')).version;
+ const loadedVersion='0.0.1';
+ const versionReply=await request('version',{extensionVersion:loadedVersion});
+ assert.equal(versionReply.hostVersion,expectedHostVersion,'host reports compiled version');
+ assert.equal(versionReply.extensionVersion,loadedVersion,'host reports actual loaded worker version, not package manifest');
+ const versionPeer=await callBrowserPeer('status');
+ assert.equal(versionPeer.hostVersion,expectedHostVersion);
+ assert.equal(versionPeer.extensionVersion,loadedVersion);
+ await assert.rejects(request('version',{extensionVersion:'invalid'}),/invalid extension version/);
  assert.equal((await request('status')).desktopRunning,true);
  await assert.rejects(request('connect'),/CONNECT_DESKTOP_VPN_ACTIVE/);
  assert.equal(desktopRunning,true);

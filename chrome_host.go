@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/core"
+	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates"
 	"io"
 	"net"
 	"os"
@@ -18,15 +19,16 @@ import (
 const chromeOrigin = "chrome-extension://gmhibjohmhkchkongeibochdfidjiiic/"
 
 type chromeRequest struct {
-	ID           int    `json:"id"`
-	Action       string `json:"action"`
-	ProbeURL     string `json:"probeURL"`
-	Link         string `json:"link"`
-	Name         string `json:"name"`
-	NodeID       string `json:"nodeId"`
-	Confirmed    bool   `json:"confirmed"`
-	HandoffID    int    `json:"handoffId"`
-	HandoffError string `json:"handoffError"`
+	ID               int    `json:"id"`
+	Action           string `json:"action"`
+	ProbeURL         string `json:"probeURL"`
+	Link             string `json:"link"`
+	Name             string `json:"name"`
+	NodeID           string `json:"nodeId"`
+	Confirmed        bool   `json:"confirmed"`
+	HandoffID        int    `json:"handoffId"`
+	HandoffError     string `json:"handoffError"`
+	ExtensionVersion string `json:"extensionVersion"`
 }
 type chromeNode struct {
 	ID       string `json:"id"`
@@ -35,16 +37,18 @@ type chromeNode struct {
 	Address  string `json:"address"`
 }
 type chromeResponse struct {
-	ID             int          `json:"id"`
-	OK             bool         `json:"ok"`
-	Error          string       `json:"error,omitempty"`
-	Connected      bool         `json:"connected"`
-	ActiveNodeID   string       `json:"activeNodeId"`
-	Nodes          []chromeNode `json:"nodes"`
-	Port           int          `json:"port"`
-	Event          string       `json:"event,omitempty"`
-	DesktopRunning bool         `json:"desktopRunning"`
-	HandoffID      int          `json:"handoffId,omitempty"`
+	ID               int          `json:"id"`
+	OK               bool         `json:"ok"`
+	Error            string       `json:"error,omitempty"`
+	Connected        bool         `json:"connected"`
+	ActiveNodeID     string       `json:"activeNodeId"`
+	Nodes            []chromeNode `json:"nodes"`
+	Port             int          `json:"port"`
+	Event            string       `json:"event,omitempty"`
+	DesktopRunning   bool         `json:"desktopRunning"`
+	HandoffID        int          `json:"handoffId,omitempty"`
+	HostVersion      string       `json:"hostVersion"`
+	ExtensionVersion string       `json:"extensionVersion,omitempty"`
 }
 
 func readNativeMessage(r io.Reader, target any) error {
@@ -83,7 +87,7 @@ func browserSnapshot(b *core.Backend) chromeResponse {
 		}
 		nodes = append(nodes, chromeNode{n.ID, n.Name, p, n.ServerAddress})
 	}
-	return chromeResponse{OK: true, Connected: state.Running && state.CoreRunning, ActiveNodeID: cfg.ActiveNodeID, Nodes: nodes, Port: 17991}
+	return chromeResponse{OK: true, Connected: state.Running && state.CoreRunning, ActiveNodeID: cfg.ActiveNodeID, Nodes: nodes, Port: 17991, HostVersion: updates.AppVersion}
 }
 func runChromeHost() bool {
 	if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "chrome-extension://") {
@@ -120,11 +124,16 @@ func runChromeHost() bool {
 	var ackMu sync.Mutex
 	var handoffID int
 	var ack chan error
+	var versionMu sync.Mutex
+	var loadedExtensionVersion string
 	listener, e := serveVPNPeer("browser", func(command string) (vpnPeerState, error) {
 		state := browserSnapshot(b)
 		switch command {
 		case "status":
-			return vpnPeerState{Running: state.Connected}, nil
+			versionMu.Lock()
+			loaded := loadedExtensionVersion
+			versionMu.Unlock()
+			return vpnPeerState{Running: state.Connected, HostVersion: updates.AppVersion, ExtensionVersion: loaded}, nil
 		case "release":
 			desktop, err := contactVPNPeer("desktop", "status", 2*time.Second)
 			if err != nil || !desktop.Running {
@@ -203,6 +212,23 @@ func runChromeHost() bool {
 		if e := readNativeMessage(os.Stdin, &req); e != nil {
 			return true
 		}
+		if req.ExtensionVersion != "" {
+			if !validExtensionVersion(req.ExtensionVersion) {
+				send(chromeResponse{ID: req.ID, Error: "invalid extension version", HostVersion: updates.AppVersion})
+				continue
+			}
+			versionMu.Lock()
+			loadedExtensionVersion = req.ExtensionVersion
+			versionMu.Unlock()
+		}
+		if req.Action == "version" {
+			if req.ExtensionVersion == "" {
+				send(chromeResponse{ID: req.ID, Error: "missing extension version", HostVersion: updates.AppVersion})
+				continue
+			}
+			send(chromeResponse{ID: req.ID, OK: true, HostVersion: updates.AppVersion, ExtensionVersion: req.ExtensionVersion})
+			continue
+		}
 		if req.Action == "handoff-ack" {
 			ackMu.Lock()
 			if req.HandoffID == handoffID && ack != nil {
@@ -241,6 +267,9 @@ func runChromeHost() bool {
 		}
 		response := browserSnapshot(b)
 		response.ID = req.ID
+		versionMu.Lock()
+		response.ExtensionVersion = loadedExtensionVersion
+		versionMu.Unlock()
 		desktop, statusErr := contactVPNPeer("desktop", "status", time.Second)
 		response.DesktopRunning = desktop.Running
 		if req.Action == "status" && err == nil {

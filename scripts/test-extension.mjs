@@ -6,7 +6,7 @@ function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesi
  const storage={initialized:!cold,desired:savedDesired},local={desired:true,preferences:{theme:'dark'}},changes=[],commands=[],requests=[],listeners={};
  let connected=false,activeNodeId='one',nodes=[{id:'one',name:'Xray',protocol:'xray'},{id:'two',name:'Sudoku',protocol:'sudoku'}];
  const windows=[{id:1,type:'normal'}];
- const chrome={windows:{async getAll(){return [...windows]},onRemoved:{addListener(fn){listeners.removed=fn}},onCreated:{addListener(fn){listeners.created=fn}}},runtime:{id:'connect-test',lastError:null,connectNative(){
+ const chrome={windows:{async getAll(){return [...windows]},onRemoved:{addListener(fn){listeners.removed=fn}},onCreated:{addListener(fn){listeners.created=fn}}},runtime:{id:'connect-test',lastError:null,getManifest(){return {version:'1.5.3'}},connectNative(){
   const p={disconnect(){p.closed=true;connected=false;p.drop?.()},onMessage:{addListener(fn){p.receive=fn}},onDisconnect:{addListener(fn){p.drop=fn}},postMessage(m){
    commands.push(m.action);requests.push(m);
    setTimeout(()=>{
@@ -149,4 +149,10 @@ test('failed browser proxy release leaves Chrome fail-closed and reports the err
  assert.equal(h.storage.view.error,'clear failed');
  assert.equal(h.requests.at(-1).handoffId,43);
  assert.equal(h.requests.at(-1).handoffError,'clear failed');
+});
+
+test('native messages carry the running extension version, not a file version',async()=>{
+ const h=harness();
+ await h.send('status');
+ assert.equal(h.requests[0].extensionVersion,'1.5.3');
 });

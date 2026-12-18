@@ -11,8 +11,10 @@ import (
 )
 
 type vpnPeerState struct {
-	Running bool   `json:"running"`
-	Error   string `json:"error,omitempty"`
+	Running          bool   `json:"running"`
+	Error            string `json:"error,omitempty"`
+	HostVersion      string `json:"hostVersion,omitempty"`
+	ExtensionVersion string `json:"extensionVersion,omitempty"`
 }
 
 var errBrowserVPNActive = errors.New("CONNECT_BROWSER_VPN_ACTIVE")
