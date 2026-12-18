@@ -237,6 +237,17 @@ func (p *AppPackage) Stage(root string) (string, error) {
 			return "", err
 		}
 	}
+	manifest := appStageManifest{Version: p.Version, Hashes: map[string]string{}}
+	for name, data := range p.Files {
+		manifest.Hashes[name] = hash(data)
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		return "", err
+	}
+	if err = writeAtomic(filepath.Join(dir, "package.json"), raw); err != nil {
+		return "", err
+	}
 	ok = true
 	return dir, nil
 }

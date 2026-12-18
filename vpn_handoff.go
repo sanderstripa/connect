@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/core"
+	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates"
 )
 
 var errBrowserVPNActive = errors.New("CONNECT_BROWSER_VPN_ACTIVE")
@@ -71,7 +72,7 @@ func (a *App) serveDesktopVPN() (io.Closer, error) {
 	return serveVPNPeer("desktop", func(command string) (vpnPeerState, error) {
 		state := a.backend.GetState()
 		if command == "status" {
-			return vpnPeerState{Running: state.Running || state.TunRunning}, nil
+			return vpnPeerState{Running: state.Running || state.TunRunning, HostVersion: updates.AppVersion}, nil
 		}
 		mu.Lock()
 		defer mu.Unlock()

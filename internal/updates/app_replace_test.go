@@ -193,3 +193,31 @@ func TestApplicationJournalRejectsUnlistedTargetAndChangedContent(t *testing.T) 
 	}
 	assertFileContent(t, filepath.Join(install, "Connect.exe"), "external change")
 }
+
+func TestAppFileTransactionRequiresApplyBeforeCommit(t *testing.T) {
+	p, install, user := replacementFixture(t)
+	tx, err := BeginAppFileTransaction(p, install, user, filepath.Join(t.TempDir(), "journal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err == nil {
+		t.Fatal("committed without applying")
+	}
+	if err = tx.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	assertFileContent(t, filepath.Join(install, "Connect.exe"), "old Connect.exe")
+	if err = tx.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Rollback(); err == nil {
+		t.Fatal("committed files rolled back")
+	}
+	assertFileContent(t, filepath.Join(user, "manifest.json"), "new manifest.json")
+}

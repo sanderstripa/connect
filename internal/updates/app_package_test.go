@@ -134,3 +134,33 @@ func TestPrepareAppPackageRejectsBadDigestBeforeStaging(t *testing.T) {
 		t.Fatal("failed download wrote files", err)
 	}
 }
+
+func TestLoadAppStageRechecksFilesBeforeRestart(t *testing.T) {
+	exe := executable(t)
+	if verifyExecutable(exe) != nil {
+		t.Skip("requires Windows PE fixture")
+	}
+	chrome, err := verifiedChromePackage("1.5.3", chromeArchive(t, "1.5.3", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"Connect.exe": exe, "Uninstall.exe": append(append([]byte{}, exe...), []byte("fixture")...)}
+	for name, data := range chrome {
+		files["ChromeExtension/"+name] = data
+	}
+	p := &AppPackage{Version: "1.5.3", Files: files}
+	dir, err := p.Stage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadAppStage(dir)
+	if err != nil || got.Version != p.Version || len(got.Files) != len(p.Files) {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "ChromeExtension", "background.js"), []byte("tampered"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = LoadAppStage(dir); err == nil {
+		t.Fatal("tampered stage accepted")
+	}
+}

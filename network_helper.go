@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +43,25 @@ func (c *networkClient) call(method string, args []any, result any) error {
 		return json.Unmarshal(reply.Result, result)
 	}
 	return nil
+}
+
+// A privileged updater can start a fresh helper and pass its random pipe
+// token to the replacement UI without another UAC prompt. No path, command
+// or arbitrary pipe name is accepted from the resume argument.
+func resumeHelperToken(args []string) (string, bool, error) {
+	for i, arg := range args {
+		if arg != "--resume-helper" {
+			continue
+		}
+		if i+1 >= len(args) || len(args[i+1]) != 64 {
+			return "", true, errors.New("invalid restart helper token")
+		}
+		if _, err := hex.DecodeString(args[i+1]); err != nil {
+			return "", true, errors.New("invalid restart helper token")
+		}
+		return args[i+1], true, nil
+	}
+	return "", false, nil
 }
 
 // Explicitly restrict the privileged endpoint to the application API.
