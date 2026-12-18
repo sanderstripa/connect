@@ -118,6 +118,7 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s connect failed (%s): %v; logs: %v", mode, connected, err, b.GetLogs("", 40))
 		}
+		t.Logf("%s real VPN connected in %s, logs: %v", mode, connected, b.GetLogs("", 40))
 		current := b.GetState()
 		if !current.Running || !current.CoreRunning || !current.TunRunning || current.RouteSetupError != "" {
 			t.Fatalf("unverified connection state: %+v", current)
@@ -126,7 +127,7 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 		err = b.StopProxy()
 		disconnected := time.Since(start)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s disconnect failed (%s): %v; logs: %v", mode, disconnected, err, b.GetLogs("", 40))
 		}
 		current = b.GetState()
 		if current.Running || current.CoreRunning || current.TunRunning {

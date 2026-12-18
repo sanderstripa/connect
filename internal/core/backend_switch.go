@@ -141,6 +141,9 @@ func windowsSwitchHostRoute(ctx context.Context, route *routeContext, ip string,
 	if parsed == nil || parsed.IsLoopback() {
 		return nil
 	}
+	if route.WindowsNative != nil {
+		return switchNativeWindowsHostRoute(route, ip, add)
+	}
 	verb := "DELETE"
 	if add {
 		verb = "ADD"

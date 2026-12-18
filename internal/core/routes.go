@@ -34,8 +34,15 @@ type routeContext struct {
 	WindowsFirewallRule   string
 	WindowsDNSBackup      string
 	WindowsDefaultIfIndex int
+	WindowsNative         *nativeWindowsRouteState
 }
 
+type nativeWindowsRouteState struct {
+	BypassPreexisting                                              map[string]bool
+	DNSConfigured, TunAutomatic, PhysicalAutomatic, RemoveFirewall bool
+	TunMetric, PhysicalMetric                                      uint32
+	DNS                                                            string
+}
 type darwinDNSSnapshot struct {
 	Service      string
 	Servers      []string
@@ -551,6 +558,18 @@ func setupRoutesWindows(operationCtx context.Context, ctx *routeContext, tun Tun
 		dnsBackupName = fmt.Sprintf("connect-dns-%d.json", os.Getpid())
 		ctx.WindowsDNSBackup = dnsBackupName
 	}
+	if used, nativeErr := setupNativeWindowsRoutes(operationCtx, ctx, tun, prepared, logf); used {
+		if nativeErr == nil {
+			return ctx, nil
+		}
+		if ctx.WindowsNative == nil {
+			return nil, nativeErr
+		}
+		if rollbackErr := teardownNativeWindowsRoutes(ctx, logf); rollbackErr != nil {
+			return ctx, fmt.Errorf("native route setup: %w; rollback: %v", nativeErr, rollbackErr)
+		}
+		return nil, nativeErr
+	}
 	ps := buildWindowsRouteScript(
 		true,
 		ctx.ServerIP,
@@ -580,6 +599,9 @@ func setupRoutesWindows(operationCtx context.Context, ctx *routeContext, tun Tun
 func teardownRoutesWindows(ctx *routeContext, tun TunSettings, logf func(string)) error {
 	if ctx == nil {
 		return nil
+	}
+	if ctx.WindowsNative != nil {
+		return teardownNativeWindowsRoutes(ctx, logf)
 	}
 	firewallRule := ctx.WindowsFirewallRule
 	if firewallRule == "" {

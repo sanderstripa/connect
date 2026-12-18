@@ -36,6 +36,11 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Preserve the installed Playwright browser location before isolating
+	// LOCALAPPDATA for the old/new CONNECT test processes.
+	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
+		t.Setenv("PLAYWRIGHT_BROWSERS_PATH", filepath.Join(os.Getenv("LOCALAPPDATA"), "ms-playwright"))
+	}
 	if hasExtension(filepath.Join(local, "Connect", "ChromeExtension")) {
 		t.Fatal("refusing to test with a real user extension installed")
 	}
