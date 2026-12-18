@@ -47,13 +47,17 @@ func TestPackagedApplicationProtectedRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	defer removeRestartFixture(t, dir)
 	root, err := secureUpdateStageRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(root)
-	dataDir := t.TempDir()
+	defer removeRestartFixture(t, root)
+	dataDir, err := os.MkdirTemp("", "connect-restart-ci-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer removeRestartFixture(t, dataDir)
 	t.Setenv("APPDATA", filepath.Join(dataDir, "roaming"))
 	t.Setenv("LOCALAPPDATA", filepath.Join(dataDir, "local"))
 	for _, p := range []string{os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA")} {
@@ -346,4 +350,23 @@ func startLiveChromeUpdateFixture(t *testing.T, exe, dataDir, oldVersion string)
 		}
 		cleanup()
 	}, nil
+}
+
+// WebView2 and Chromium release their profile handles asynchronously after
+// the fixture application exits; wait for those handles, rather than
+// treating a transient directory lock as an update failure.
+func removeRestartFixture(t *testing.T, dir string) {
+	t.Helper()
+	var err error
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if err = os.RemoveAll(dir); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("fixture cleanup %s: %v", dir, err)
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 }
