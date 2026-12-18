@@ -67,10 +67,26 @@ func captureUpdateUIToken(pid uint32, installedExe string) (windows.Token, error
 // The calling updater must have already verified/replaced the executable
 // and must rollback if this launch fails.
 func launchUpdatedApplication(executable string, uiToken windows.Token, expectedVersion string) error {
+	return launchUpdatedApplicationWithHelper(executable, executable, uiToken, expectedVersion)
+}
+func launchUpdatedApplicationWithHelper(executable, helperExecutable string, uiToken windows.Token, expectedVersion string) error {
+	if err := protectedAppPath(helperExecutable); err != nil {
+		// A verified, protected staged copy (not a user-controlled installed
+		// executable) may be used for the elevated network helper.
+		if err = verifyProtectedUpdateRoot(filepath.Dir(helperExecutable)); err != nil {
+			if err = verifyProtectedUpdateRoot(filepath.Dir(filepath.Dir(helperExecutable))); err != nil {
+				return err
+			}
+		}
+	}
+
 	if !validExtensionVersion(expectedVersion) || !windows.GetCurrentProcessToken().IsElevated() || uiToken == 0 || !filepath.IsAbs(executable) || !strings.EqualFold(filepath.Base(executable), "Connect.exe") {
 		return errors.New("invalid privileged application restart")
 	}
 	if uiToken.IsElevated() {
+		if err := protectedAppPath(executable); err != nil {
+			return err
+		}
 		cmd := exec.Command(executable)
 		cmd.Dir = filepath.Dir(executable)
 		if err := cmd.Start(); err != nil {
@@ -85,6 +101,7 @@ func launchUpdatedApplication(executable string, uiToken windows.Token, expected
 		defer windows.CloseHandle(process)
 		if err = waitUpdatedDesktop(process, expectedVersion); err != nil {
 			_ = cmd.Process.Kill()
+			_, _ = windows.WaitForSingleObject(process, 10000)
 			return err
 		}
 		return nil
@@ -132,8 +149,8 @@ func launchUpdatedApplication(executable string, uiToken windows.Token, expected
 		}
 	}()
 	pipe := `\\.\pipe\connect-network-` + token
-	helper := exec.Command(executable, "--network-helper", pipe, token, fmt.Sprint(process.ProcessId))
-	helper.Dir = filepath.Dir(executable)
+	helper := exec.Command(helperExecutable, "--network-helper", pipe, token, fmt.Sprint(process.ProcessId))
+	helper.Dir = filepath.Dir(helperExecutable)
 	// The helper inherits the updater's elevated token; the UI retains its
 	// original medium-integrity token and attaches to this exact private pipe.
 	helper.Env = os.Environ()

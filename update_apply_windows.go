@@ -164,12 +164,25 @@ func hasExtension(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, "manifest.json"))
 	return err == nil
 }
+func updateUIExecutable(pid uint32) (string, error) {
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(handle)
+	path := make([]uint16, 32768)
+	n := uint32(len(path))
+	if err = windows.QueryFullProcessImageName(handle, 0, &path[0], &n); err != nil {
+		return "", err
+	}
+	return filepath.Clean(windows.UTF16ToString(path[:n])), nil
+}
 func (a *App) preparePlatformUpdate(ctx context.Context, p *updates.AppPackage) (func() error, error) {
-	exe, err := os.Executable()
+	ui, helper, err := appUpdateProcessIDs()
 	if err != nil {
 		return nil, err
 	}
-	ui, helper, err := appUpdateProcessIDs()
+	exe, err := updateUIExecutable(ui)
 	if err != nil {
 		return nil, err
 	}
@@ -178,8 +191,10 @@ func (a *App) preparePlatformUpdate(ctx context.Context, p *updates.AppPackage) 
 		return nil, err
 	}
 	defer token.Close()
-	// Never elevate code from a path writable by a lower-privileged user.
-	if err = protectedAppPath(exe); err != nil {
+	// A portable/custom installation writable by the original user can
+	// be replaced under that user's token. Do not start elevated code
+	// from such a directory; the staged helper is used instead.
+	if err = protectedAppPath(exe); err != nil && token.IsElevated() {
 		return nil, err
 	}
 	userExt, err := updateUserExtension(token)
@@ -298,14 +313,15 @@ func applyStagedApplication(root string) error {
 	if !validExtensionVersion(spec.Version) || filepath.Base(spec.Package) != spec.Package || !strings.HasPrefix(spec.Package, "connect-update-") {
 		return errors.New("invalid restart configuration")
 	}
-	if err = protectedAppPath(spec.Executable); err != nil {
-		return err
-	}
+	protectedInstall := protectedAppPath(spec.Executable) == nil
 	token, err := captureUpdateUIToken(spec.UI, spec.Executable)
 	if err != nil {
 		return err
 	}
 	defer token.Close()
+	if !protectedInstall && token.IsElevated() {
+		return errors.New("elevated UI cannot be safely restarted from an unprotected directory")
+	}
 	ui, err := windows.OpenProcess(windows.SYNCHRONIZE, false, spec.UI)
 	if err != nil {
 		return err
@@ -330,6 +346,13 @@ func applyStagedApplication(root string) error {
 	access := func(path string, fn func() error) error {
 		rel, err := filepath.Rel(userExt, path)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return withOriginalUser(token, fn)
+		}
+		if !protectedInstall {
+			rel, e := filepath.Rel(filepath.Dir(spec.Executable), path)
+			if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return errors.New("update target is outside the installation")
+			}
 			return withOriginalUser(token, fn)
 		}
 		if err = protectedAppPath(path); err != nil {
@@ -389,6 +412,11 @@ func applyStagedApplication(root string) error {
 	} else if !errors.Is(regErr, registry.ErrNotExist) {
 		return regErr
 	}
+	oldHelper, newHelper := spec.Executable, spec.Executable
+	if !protectedInstall {
+		oldHelper = filepath.Join(root, "ConnectUpdater.exe")
+		newHelper = filepath.Join(root, spec.Package, "Connect.exe")
+	}
 	fail := func(cause error) error {
 		if transaction != nil {
 			if e := transaction.Rollback(); e != nil {
@@ -400,7 +428,7 @@ func applyStagedApplication(root string) error {
 				return errors.Join(cause, e)
 			}
 		}
-		if e := launchUpdatedApplication(spec.Executable, token, updates.AppVersion); e != nil {
+		if e := launchUpdatedApplicationWithHelper(spec.Executable, oldHelper, token, updates.AppVersion); e != nil {
 			return errors.Join(cause, e)
 		}
 		return cause
@@ -426,7 +454,7 @@ func applyStagedApplication(root string) error {
 			return fail(err)
 		}
 	}
-	if err = launchUpdatedApplication(spec.Executable, token, spec.Version); err != nil {
+	if err = launchUpdatedApplicationWithHelper(spec.Executable, newHelper, token, spec.Version); err != nil {
 		return fail(err)
 	}
 	return transaction.Commit()
