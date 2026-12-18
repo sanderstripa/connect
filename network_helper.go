@@ -66,6 +66,7 @@ func resumeHelperToken(args []string) (string, bool, error) {
 
 // Explicitly restrict the privileged endpoint to the application API.
 var networkMethods = map[string]bool{
+	"GetApplicationUpdateProgress": true, "PrepareApplicationUpdate": true, "RestartApplicationUpdate": true,
 	"GetUpdateStatus": true, "UpdateComponent": true, "RollbackComponent": true,
 	"GetConfig": true, "SaveConfig": true, "SaveConfigForNextConnection": true, "SetRoutingMode": true, "GetState": true,
 	"StartProxy": true, "StartProxyWithBrowserHandoff": true, "StopProxy": true, "RestartProxy": true, "UpsertNode": true,

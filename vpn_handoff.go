@@ -35,6 +35,9 @@ func (a *App) startDesktopVPN(req core.StartRequest, confirmed bool) error {
 		return err
 	}
 	defer release()
+	if a.appUpdate.Status().Phase == "restarting" {
+		return errors.New("Application update is restarting")
+	}
 	browser, err := a.BrowserVPNActive()
 	if err != nil {
 		return err

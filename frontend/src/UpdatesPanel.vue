@@ -9,7 +9,8 @@ const catalogLifetime = 60_000;
 const checkedAt: Record<string, number> = {};
 </script>
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, onUnmounted } from 'vue';
+import AppUpdateActions from './components/AppUpdateActions.vue';
 import { useTransientError } from './composables/useTransientError';
 import { Call } from '@wailsio/runtime';
 const {error: problem, show: showProblem, dismiss: dismissProblem} = useTransientError();
@@ -58,28 +59,56 @@ function previewChanged() {
   selected.value = {};
   void checkAll();
 }
+type AppProgress = {phase:'available'|'downloading'|'installing'|'ready'|'restarting'|'failed';downloaded:number;total:number;error?:string};
+const progress = ref<AppProgress>({phase:'available',downloaded:0,total:0});
+const appPhase = computed(() => progress.value.phase === 'failed' ? 'available' : progress.value.phase);
+const appBusy = computed(() => appPhase.value !== 'available');
+const blocked = computed(() => !!working.value || appBusy.value);
+let timer: ReturnType<typeof setInterval> | undefined;
+let polling = false;
+async function pollAppProgress() {
+ if (polling) return;
+ polling = true;
+ try {
+  const state = await call('GetApplicationUpdateProgress') as AppProgress;
+  if (state?.phase) progress.value = state;
+ } catch { /* the action itself reports RPC failures */ }
+ finally {polling=false}
+}
+async function prepareApp(version:string) {
+ await perform('app',async()=>{
+  progress.value={phase:'downloading',downloaded:0,total:0};
+  try {await call('PrepareApplicationUpdate',version);await pollAppProgress();}
+  catch(e){progress.value={phase:'failed',downloaded:0,total:0};throw e;}
+ });
+}
+async function restartApp(){
+ await perform('app',async()=>{await call('RestartApplicationUpdate');await pollAppProgress()});
+}
 const previousApp=computed(()=>{const c=items.value.app;if(c?.previous)return c.previous;if(!c?.releases)return '';const current=c.installed.replace(/^v/,'');return c.releases.find(r=>r.version.replace(/^v/,'')!==current&&compareVersion(r.version,c.installed)<0)?.version||''});
 function compareVersion(a:string,b:string){const x=a.replace(/^v/,'').split(/[.+-]/).map(Number),y=b.replace(/^v/,'').split(/[.+-]/).map(Number);for(let i=0;i<3;i++){const d=(x[i]||0)-(y[i]||0);if(d)return d}return 0;}
 async function install(id:string,version:string){
  if(!version)return;
- await perform(id,async()=>{await call('UpdateComponent',id,version);if(id==='app'){notice.value=text('Запуск установщика…','Launching setup…');return}delete checkedAt[id];await checkStatus(id);notice.value=text('Установлено. Переподключите VPN, чтобы использовать новую версию.','Installed. Reconnect VPN to use the new version.')});
+ if(id==='app'){await prepareApp(version);return;}
+ await perform(id,async()=>{await call('UpdateComponent',id,version);delete checkedAt[id];await checkStatus(id);notice.value=text('Установлено. Переподключите VPN, чтобы использовать новую версию.','Installed. Reconnect VPN to use the new version.')});
 }
 async function rollback(id:string){
- if(id==='app'&&!items.value.app?.previous){await install(id,previousApp.value);return}
+ if(id==='app'){await install(id,previousApp.value);return}
  const version=items.value[id]?.previous;if(!version)return;
- await perform(id,async()=>{await call('RollbackComponent',id);if(id==='app'){notice.value=text('Запуск установщика…','Launching setup…');return}delete checkedAt[id];await checkStatus(id);notice.value=text('Предыдущая версия восстановлена. Переподключите VPN.','Previous version restored. Reconnect VPN.')});
+ await perform(id,async()=>{await call('RollbackComponent',id);delete checkedAt[id];await checkStatus(id);notice.value=text('Предыдущая версия восстановлена. Переподключите VPN.','Previous version restored. Reconnect VPN.')});
 }
-onMounted(() => void checkAll(false));
+onMounted(() => {void checkAll(false);void pollAppProgress();timer=setInterval(()=>void pollAppProgress(),250);});
+onUnmounted(()=>{if(timer)clearInterval(timer)});
 </script>
 <template>
  <section class="updates-panel">
  <p v-if="problem" class="notice error" role="alert"><span class="notice-symbol" aria-hidden="true">!</span><span>{{problem}}</span></p>
  <div v-if="working" class="ui-progress" role="progressbar" :aria-label="text('Обработка…','Working…')"></div>
   <div class="updates-intro"><p class="hint">{{text('Установленные версии и доступные выпуски. Ядра общие для приложения и расширения.','Installed versions and available releases. Components are shared by the app and extension.')}}</p>
-  <label class="toggle-row">{{text('Предварительные выпуски','Pre-release versions')}}<input type="checkbox" role="switch" v-model="previews" :disabled="!!working" @change="previewChanged"><span class="switch"/></label>
-  <button class="text-row" :disabled="!!working" @click="checkAll()">{{working==='all'?text('Проверка…','Checking…'):text('Проверить всё','Check all')}}</button></div>
+  <label class="toggle-row">{{text('Предварительные выпуски','Pre-release versions')}}<input type="checkbox" role="switch" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch"/></label>
+  <button class="text-row" :disabled="blocked" @click="checkAll()">{{working==='all'?text('Проверка…','Checking…'):text('Проверить всё','Check all')}}</button></div>
   <article v-for="id in ids" :key="id" class="update-card" :aria-label="name(id)">
-   <div class="update-heading"><h2>{{name(id)}}</h2><button :disabled="!!working" @click="check(id)">{{working===id?text('Подождите…','Please wait…'):text('Проверить','Check')}}</button></div>
+   <div class="update-heading"><h2>{{name(id)}}</h2><button :disabled="blocked" @click="check(id)">{{working===id?text('Подождите…','Please wait…'):text('Проверить','Check')}}</button></div>
    <p class="update-installed">{{text('Установлено','Installed')}} <strong>{{items[id]?.installed || (items[id] ? text('Не определено','Unavailable') : '…')}}</strong></p>
    <p v-if="items[id]?.build" class="update-source">{{items[id].build}}</p>
    <p v-if="items[id]?.source" class="update-source"><a :href="'https://github.com/'+items[id].source" target="_blank" rel="noopener noreferrer">{{text('Источник обновлений','Update source')}}</a></p>
@@ -88,10 +117,11 @@ onMounted(() => void checkAll(false));
     <span v-if="latestMatches(id)"> · {{text('Уже установлена','Already installed')}}</span>
    </p>
    <label v-if="items[id]?.releases?.length" class="release-label">{{text('Доступные версии','Available versions')}}
-    <span class="ui-select-field"><select class="ui-select" v-model="selected[id]" :disabled="!!working" :aria-label="name(id)+' '+text('версия','version')"><option v-for="release in items[id].releases" :key="release.version" :value="release.version">{{release.version}}{{release.prerelease?text(' · предварительная',' · pre-release'):''}}</option></select><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+    <span class="ui-select-field"><select class="ui-select" v-model="selected[id]" :disabled="blocked" :aria-label="name(id)+' '+text('версия','version')"><option v-for="release in items[id].releases" :key="release.version" :value="release.version">{{release.version}}{{release.prerelease?text(' · предварительная',' · pre-release'):''}}</option></select><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
    </label>
-   <div class="update-actions">
-    <button class="primary" :disabled="!!working||!selected[id]||sameVersion(id)||(id==='app'&&running)" @click="install(id,selected[id])">{{sameVersion(id)?text('Уже установлено','Already installed'):id==='app'?text('Установить и закрыть Connect','Install and close Connect'):text('Установить','Install')}}</button>
+   <AppUpdateActions v-if="id==='app'" :phase="appPhase" :language="language" :downloaded="progress.downloaded" :total="progress.total" :can-update="!blocked&&!!selected[id]&&!running" :can-rollback="!blocked&&!!previousApp&&!running" :installed="sameVersion(id)" :previous="previousApp" @update="install(id,selected[id])" @rollback="rollback(id)" @restart="restartApp"/>
+   <div v-else class="update-actions">
+    <button class="primary" :disabled="!!working||!selected[id]||sameVersion(id)||(id==='app'&&running)" @click="install(id,selected[id])">{{sameVersion(id)?text('Уже установлено','Already installed'):text('Установить','Install')}}</button>
     <button class="secondary" :disabled="!!working||!(id==='app'?previousApp:items[id]?.previous)||(id==='app'&&running)" @click="rollback(id)">{{text('Откат','Roll back')}}<span v-if="id==='app'?previousApp:items[id]?.previous"> · {{id==='app'?previousApp:items[id].previous}}</span></button>
    </div>
    <p v-if="id==='app'&&running" class="hint">{{text('Для обновления приложения отключите VPN.','Disconnect VPN to update the application.')}}</p>

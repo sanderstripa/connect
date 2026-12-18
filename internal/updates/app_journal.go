@@ -94,6 +94,9 @@ func markAppJournalCommitted(dir string) error {
 // allowlist of exact application-owned targets. It never writes to a path
 // solely because a journal says so. A changed file is not overwritten.
 func recoverAppJournal(dir string, allowed map[string]bool) error {
+	return recoverAppJournalWithAccess(dir, allowed, directAppAccess)
+}
+func recoverAppJournalWithAccess(dir string, allowed map[string]bool, access AppFileAccess) error {
 	j, err := loadAppJournal(dir)
 	if err != nil {
 		return err
@@ -113,7 +116,7 @@ func recoverAppJournal(dir string, allowed map[string]bool) error {
 			return errors.New("unexpected application recovery target")
 		}
 		seen[e.Target] = true
-		if err := checkReplacementPath(e.Target); err != nil {
+		if err := access(e.Target, func() error { return checkReplacementPath(e.Target) }); err != nil {
 			return err
 		}
 		item := restore{entry: e}
@@ -133,15 +136,20 @@ func recoverAppJournal(dir string, allowed map[string]bool) error {
 		} else if e.Backup != "" || e.OldHash != "" {
 			return errors.New("invalid application recovery entry")
 		}
-		current, err := os.ReadFile(e.Target)
-		if os.IsNotExist(err) && !e.Existed {
-			// Was never created or already rolled back.
-		} else if err == nil && e.Existed && hash(current) == e.OldHash {
-			// Already original.
-		} else if err == nil && hash(current) == e.NewHash {
-			item.needed = true
-		} else {
-			return fmt.Errorf("application recovery conflict: %s", e.Target)
+		if err := access(e.Target, func() error {
+			current, err := os.ReadFile(e.Target)
+			if os.IsNotExist(err) && !e.Existed {
+				// Was never created or already rolled back.
+			} else if err == nil && e.Existed && hash(current) == e.OldHash {
+				// Already original.
+			} else if err == nil && hash(current) == e.NewHash {
+				item.needed = true
+			} else {
+				return fmt.Errorf("application recovery conflict: %s", e.Target)
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 		validated = append(validated, item)
 	}
@@ -151,11 +159,12 @@ func recoverAppJournal(dir string, allowed map[string]bool) error {
 		if !item.needed {
 			continue
 		}
-		if item.entry.Existed {
-			err = writeAtomic(item.entry.Target, item.data)
-		} else {
-			err = os.Remove(item.entry.Target)
-		}
+		err = access(item.entry.Target, func() error {
+			if item.entry.Existed {
+				return writeAtomic(item.entry.Target, item.data)
+			}
+			return os.Remove(item.entry.Target)
+		})
 		if err != nil {
 			return err
 		}

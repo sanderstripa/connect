@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates"
@@ -17,6 +20,9 @@ func (a *App) GetUpdateStatus(id string, check, preview bool) (updates.Component
 	return a.backend.GetUpdateStatus(id, check, preview)
 }
 func (a *App) UpdateComponent(id, version string) (updates.Result, error) {
+	if id == "app" {
+		return updates.Result{Version: version}, a.PrepareApplicationUpdate(version)
+	}
 	var result updates.Result
 	var err error
 	if a.remote != nil {
@@ -30,24 +36,24 @@ func (a *App) finishUpdate(result updates.Result, err error) (updates.Result, er
 	if err != nil {
 		return result, err
 	}
-	// The network helper stages files only. The UI owns the installer handoff.
-	if result.Installer != "" && application.Get() != nil {
-		if a.GetState().Running {
-			return result, fmt.Errorf("Disconnect VPN before updating the application")
-		}
-		if err = launchUpdateInstaller(result.Installer); err != nil {
-			return result, err
-		}
-		go func() {
-			time.Sleep(500 * time.Millisecond)
-			if app := application.Get(); app != nil {
-				app.Event.Emit("tray:quit")
-			}
-		}()
+	// Application updates must go through the staged restart transaction.
+	if result.Installer != "" {
+		return result, fmt.Errorf("Legacy graphical update installer is disabled")
 	}
+
 	return result, nil
 }
 func (a *App) RollbackComponent(id string) (updates.Result, error) {
+	if id == "app" {
+		status, err := a.GetUpdateStatus(id, false, false)
+		if err != nil {
+			return updates.Result{}, err
+		}
+		if status.Previous == "" {
+			return updates.Result{}, fmt.Errorf("Previous application version unavailable")
+		}
+		return a.UpdateComponent(id, status.Previous)
+	}
 	var result updates.Result
 	var e error
 	if a.remote != nil {
@@ -56,4 +62,46 @@ func (a *App) RollbackComponent(id string) (updates.Result, error) {
 		result, e = a.backend.RollbackComponent(id)
 	}
 	return a.finishUpdate(result, e)
+}
+
+func (a *App) GetApplicationUpdateProgress() (updates.AppUpdateProgress, error) {
+	if a.remote != nil {
+		var p updates.AppUpdateProgress
+		err := a.remote.call("GetApplicationUpdateProgress", nil, &p)
+		return p, err
+	}
+	return a.appUpdate.Status(), nil
+}
+func (a *App) PrepareApplicationUpdate(version string) error {
+	if a.remote != nil {
+		return a.remote.call("PrepareApplicationUpdate", []any{version}, nil)
+	}
+	if a.backend == nil || a.backend.GetState().Running {
+		return fmt.Errorf("Disconnect VPN before updating the application")
+	}
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	m := updates.New(filepath.Join(root, "connect-components"), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	return a.appUpdate.Prepare(ctx, version, m.PrepareAppPackage, a.preparePlatformUpdate)
+}
+func (a *App) RestartApplicationUpdate() error {
+	var err error
+	if a.remote != nil {
+		err = a.remote.call("RestartApplicationUpdate", nil, nil)
+	} else {
+		err = a.appUpdate.Restart()
+	}
+	if err == nil && application.Get() != nil {
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			if app := application.Get(); app != nil {
+				app.Event.Emit("tray:quit")
+			}
+		}()
+	}
+	return err
 }

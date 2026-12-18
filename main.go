@@ -38,6 +38,9 @@ func init() {
 }
 
 func main() {
+	if runStagedApplicationUpdate() {
+		return
+	}
 	if runChromeHost() {
 		return
 	}
