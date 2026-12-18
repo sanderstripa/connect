@@ -27,6 +27,12 @@ jobs:
       - name: Build Windows app and test core
         shell: pwsh
         run: ./scripts/build-windows.ps1
+      - name: Measure real Windows TUN connect and disconnect
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          CONNECT_TEST_TUN_TRANSITIONS: '1'
+        run: go test ./internal/core -run '^TestLiveWindowsTunTransitionBudget$' -count=1 -v -timeout 4m
       - name: Compare packaged components with stable upstream releases
         shell: pwsh
         env:
