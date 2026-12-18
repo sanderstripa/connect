@@ -547,9 +547,30 @@ func (b *Backend) StartProxy(req StartRequest) error {
 	}
 
 	if !withTun && !b.browserOnly {
-		if err := b.applySystemProxyWhenCoreReady(startCtx, localPort, 5*time.Second); err != nil {
-			b.addLog("warn", "proxy", fmt.Sprintf("initial system proxy setup deferred: %v; will retry in background", err))
-			go b.retryApplySystemProxy(startCtx, localPort, 30*time.Second)
+		// A running core or a listening SOCKS port alone is not a working
+		// desktop VPN. Do not report success while proxy setup is deferred.
+		target := ""
+		if b.preflightTarget != "" {
+			target = "http://" + b.preflightTarget
+		}
+		proxyErr := waitForTCPReady(startCtx, net.JoinHostPort(localLoopbackIPv4, fmt.Sprintf("%d", localPort)), 3*time.Second)
+		if proxyErr == nil {
+			proxyErr = checkProxyURL(startCtx, target, localPort, 8*time.Second)
+		}
+		if proxyErr == nil {
+			proxyErr = b.applySystemProxyWhenCoreReady(startCtx, localPort, 2*time.Second)
+		}
+		if proxyErr != nil {
+			stopErr := b.coreProc.Stop(2 * time.Second)
+			b.mu.Lock()
+			b.state.CoreRunning = b.coreProc.IsRunning()
+			b.state.Running = false
+			b.state.LastError = errors.Join(proxyErr, stopErr).Error()
+			b.state.RouteSetupError = proxyErr.Error()
+			b.emitStateLocked()
+			b.mu.Unlock()
+			b.opMu.Unlock()
+			return errors.Join(proxyErr, stopErr)
 		}
 	}
 
@@ -1145,6 +1166,15 @@ func (b *Backend) StopProxy() error {
 	if restoreSysProxy != nil {
 		if err := restoreSysProxy(); err != nil {
 			b.addLog("warn", "proxy", fmt.Sprintf("restore system proxy failed: %v", err))
+			// Keep the restoration callback and the core alive for an actual
+			// retry, rather than reporting a completed disconnection.
+			b.mu.Lock()
+			b.sysProxyRestore = restoreSysProxy
+			b.state.RouteSetupError = err.Error()
+			b.state.LastError = err.Error()
+			b.emitStateLocked()
+			b.mu.Unlock()
+			return err
 		} else {
 			b.addLog("info", "proxy", "restored system proxy settings")
 		}
