@@ -46,7 +46,7 @@ func nativeCall(proc *windows.LazyProc, args ...uintptr) error {
 	}
 	r, _, _ := proc.Call(args...)
 	if r != 0 {
-		return syscall.Errno(r)
+		return fmt.Errorf("%s: %w", proc.Name, syscall.Errno(r))
 	}
 	return nil
 }
@@ -89,6 +89,14 @@ func nativeMetric(index int, automatic bool, metric uint32) error {
 	row, err := nativeInterface(index)
 	if err != nil {
 		return err
+	}
+	if (row.UseAutomaticMetric != 0) == automatic && (automatic || row.Metric == metric) {
+		return nil
+	}
+	// Some Windows builds return an unspecified IPv4 site prefix as
+	// UINT32_MAX. SetIpInterfaceEntry rejects it as invalid input.
+	if row.SitePrefixLength > 32 {
+		row.SitePrefixLength = 0
 	}
 	row.UseAutomaticMetric = 0
 	if automatic {
@@ -427,11 +435,15 @@ func teardownNativeWindowsRoutes(ctx *routeContext, logf func(string)) error {
 		if err := nativeMetric(ctx.WindowsDefaultIfIndex, s.PhysicalAutomatic, s.PhysicalMetric); err != nil {
 			return err
 		}
-		if err := nativeSetDNS(ctx.TunIndex, s.DNS); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-			return err
-		}
-		if err := nativeMetric(ctx.TunIndex, s.TunAutomatic, s.TunMetric); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-			return err
+		// A crash can remove the ephemeral Wintun adapter before startup
+		// recovery. Only restore its settings if the adapter still exists.
+		if _, err := net.InterfaceByIndex(int(ctx.TunIndex)); err == nil {
+			if err := nativeSetDNS(ctx.TunIndex, s.DNS); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+				return err
+			}
+			if err := nativeMetric(ctx.TunIndex, s.TunAutomatic, s.TunMetric); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+				return err
+			}
 		}
 		if flushDNS.Find() == nil {
 			flushDNS.Call()

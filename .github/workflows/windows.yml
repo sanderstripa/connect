@@ -25,14 +25,9 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Build Windows app and test core
+        id: appbuild
         shell: pwsh
         run: ./scripts/build-windows.ps1
-      - name: Measure real Windows TUN connect and disconnect
-        shell: pwsh
-        timeout-minutes: 5
-        env:
-          CONNECT_TEST_TUN_TRANSITIONS: '1'
-        run: go test ./internal/core -run '^TestLiveWindowsTunTransitionBudget$' -count=1 -v -timeout 4m
       - name: Compare packaged components with stable upstream releases
         shell: pwsh
         env:
@@ -129,8 +124,15 @@ jobs:
             build/windows/installer.ico
             build/tray/tray-*.ico
           if-no-files-found: error
+      - name: Measure real Windows TUN connect and disconnect
+        if: always() && steps.appbuild.outcome == 'success'
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          CONNECT_TEST_TUN_TRANSITIONS: '1'
+        run: go test ./internal/core -run '^TestLiveWindowsTunTransitionBudget$' -count=1 -v -timeout 4m
       - name: Publish verified release
-        if: github.event_name == 'push'
+        if: success() && github.event_name == 'push'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

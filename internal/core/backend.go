@@ -606,18 +606,27 @@ func (b *Backend) StartProxy(req StartRequest) error {
 	}
 
 	if withTun {
-		if err := b.preflightTunUpstream(startCtx, localPort, routingCfg, startAttemptedAt); err != nil {
-			_ = b.coreProc.Stop(2 * time.Second)
-			b.mu.Lock()
-			b.state.NeedsAdmin = false
-			b.state.RouteSetupError = ""
-			b.state.TunRunning = false
-			b.state.CoreRunning = false
-			b.state.Running = false
-			b.state.LastError = err.Error()
-			b.emitStateLocked()
-			b.mu.Unlock()
-			return err
+		preflight := make(chan error, 1)
+		if runtime.GOOS == "windows" {
+			go func() { preflight <- b.preflightTunUpstream(startCtx, localPort, routingCfg, startAttemptedAt) }()
+		} else {
+			preflight <- b.preflightTunUpstream(startCtx, localPort, routingCfg, startAttemptedAt)
+			err := <-preflight
+			if err != nil {
+				_ = b.coreProc.Stop(2 * time.Second)
+				b.mu.Lock()
+				b.state.NeedsAdmin = false
+				b.state.RouteSetupError = ""
+				b.state.TunRunning = false
+				b.state.CoreRunning = false
+				b.state.Running = false
+				b.state.LastError = err.Error()
+				b.emitStateLocked()
+				b.mu.Unlock()
+				return err
+			}
+
+			preflight <- nil
 		}
 
 		beforeTunIfs := map[string]struct{}{}
@@ -723,6 +732,23 @@ func (b *Backend) StartProxy(req StartRequest) error {
 			}
 		}
 
+		// Adapter preparation and upstream verification can overlap, but
+		// no system route is changed until the upstream is proven usable.
+		if err := <-preflight; err != nil {
+			_ = b.stopTunLocked(2 * time.Second)
+			_ = b.coreProc.Stop(2 * time.Second)
+			b.mu.Lock()
+			b.state.NeedsAdmin = false
+			b.state.RouteSetupError = ""
+			b.state.TunRunning = false
+			b.state.CoreRunning = false
+			b.state.Running = false
+			b.state.LastError = err.Error()
+			b.emitStateLocked()
+			b.mu.Unlock()
+			return err
+		}
+
 		// Windows route setup already waits for the configured, up TUN address.
 		// Do not add a fixed 900 ms sleep before that readiness check.
 		if runtime.GOOS != "windows" {
@@ -814,7 +840,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 					b.state.RouteSetupError = routeErr.Error()
 					b.state.TunRunning = b.tunRunningLocked()
 					b.state.CoreRunning = b.coreProc.IsRunning()
-					b.state.Running = b.state.CoreRunning
+					b.state.Running = false
 					b.state.LastError = routeErr.Error()
 					b.emitStateLocked()
 					b.mu.Unlock()
@@ -940,7 +966,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 				b.state.RouteSetupError = hcErr.Error()
 				b.state.TunRunning = b.tunRunningLocked()
 				b.state.CoreRunning = b.coreProc.IsRunning()
-				b.state.Running = b.state.CoreRunning
+				b.state.Running = false
 				b.state.LastError = fmt.Sprintf("post-start health check failed; rollback failed, keeping TUN running: %v", rollbackErr)
 				b.emitStateLocked()
 				b.mu.Unlock()
