@@ -81,6 +81,11 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: ./scripts/build-installer.ps1 -SkipApp
+      - name: Test protected application replacement and restart
+        shell: pwsh
+        env:
+          CONNECT_TEST_PACKAGED_RESTART: '1'
+        run: go test . -run '^TestPackagedApplicationProtectedRestart$' -count=1 -timeout 4m
       - name: Verify compiled application and installer icons
         shell: pwsh
         run: |
