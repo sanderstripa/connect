@@ -3,7 +3,7 @@ let port,sequence=0,pending=new Map(),queue=Promise.resolve();
 let closing=false,lifecycleEpoch=0;
 let pendingHandoff=null;
 let updateTimer,updatePolling=false;
-const UPDATE_KEY='connectPendingAppUpdate';
+const UPDATE_KEY='connectPendingAppUpdate',UPDATE_ALARM='connect-app-update';
 const snapshot={connected:false,nodes:[],activeNodeId:'',busy:false,operation:'',desktopRunning:false,confirmDesktop:false};
 async function publish(error=''){const saved=await chrome.storage.session.get(['desired','desiredNodeId']);await chrome.storage.local.set({view:{...snapshot,desired:!!saved.desired,desiredNodeId:saved.desiredNodeId||snapshot.activeNodeId,error}});chrome.action.setBadgeText({text:snapshot.connected?'ON':''});}
 function request(action,data={}){if(closing)return Promise.reject(new Error('Browser session ended'));if(!port){port=chrome.runtime.connectNative(HOST);const current=port;port.onMessage.addListener(m=>{if(port!==current||closing)return;
@@ -168,6 +168,9 @@ async function handleAppUpdateEvent(current,message){
  if(message.event==='release-update'){
   await chrome.storage.local.set({[UPDATE_KEY]:{...previous,released:true}});
   closeNativePort();
+  // Timers are not durable across service-worker suspension. The alarm
+  // also wakes the worker if the desktop file replacement takes longer.
+  chrome.alarms.create(UPDATE_ALARM,{periodInMinutes:0.5});
   scheduleAppUpdateCheck(1000);
  }
 }
@@ -180,7 +183,7 @@ async function checkPendingAppUpdate(){
  const item=(await chrome.storage.local.get(UPDATE_KEY))[UPDATE_KEY];
  if(!item||!item.released)return;
  clearTimeout(updateTimer);
- if(Date.now()>=item.deadline){await chrome.storage.local.remove([UPDATE_KEY]);return;}
+ if(Date.now()>=item.deadline){await chrome.storage.local.remove([UPDATE_KEY]);await chrome.alarms.clear?.(UPDATE_ALARM);return;}
  updatePolling=true;
  try{
   const {desired}=await chrome.storage.session.get('desired');
@@ -189,15 +192,15 @@ async function checkPendingAppUpdate(){
   if(version===item.version){
    const response=await request('version');
    if(response.ok&&response.hostVersion===version&&response.extensionVersion===version){
-    await chrome.storage.local.remove([UPDATE_KEY]);return;
+    await chrome.storage.local.remove([UPDATE_KEY]);await chrome.alarms.clear?.(UPDATE_ALARM);return;
    }
    closeNativePort();
-  }else if(!item.attempted){
+  }else if(!item.attemptedAt||Date.now()-item.attemptedAt>5000){
    // A one-shot native request avoids holding the executable open while
    // the desktop updater is trying to replace it.
    const response=await chrome.runtime.sendNativeMessage(HOST,{id:1,action:'probe-version',extensionVersion:version});
    if(response?.ok&&response.hostVersion===item.version){
-    await chrome.storage.local.set({[UPDATE_KEY]:{...item,attempted:true}});
+    await chrome.storage.local.set({[UPDATE_KEY]:{...item,attempted:true,attemptedAt:Date.now()}});
     chrome.runtime.reload();
     return;
    }
@@ -224,7 +227,7 @@ chrome.windows.onRemoved.addListener(()=>endBrowserSession().catch(console.error
 chrome.windows.onCreated.addListener(w=>{if(['normal','popup'].includes(w.type))closing=false;});
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{if(sender.id!==chrome.runtime.id)return;queue=queue.catch(()=>{}).then(()=>dispatch(m));queue.then(respond,e=>respond({ok:false,error:e.message,connected:false}));return true;});
 chrome.alarms.onAlarm.addListener(()=>{queue=queue.catch(()=>{}).then(async()=>{await initialized;await endBrowserSession();await checkPendingAppUpdate();const {desired}=await chrome.storage.session.get('desired');if(desired&&!closing)await dispatch({action:'status'});else await ensureUpdatePeer();});});
-chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create('connect-health',{periodInMinutes:0.5});void initialized.then(ensureUpdatePeer).catch(console.error);});
+chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create('connect-health',{periodInMinutes:0.5});void initialized.then(checkPendingAppUpdate).then(ensureUpdatePeer).catch(console.error);});
 chrome.runtime.onStartup.addListener(()=>{queue=queue.catch(()=>{}).then(async()=>{await initialized;await publish();await ensureUpdatePeer();});});
 chrome.proxy.onProxyError.addListener(()=>{chrome.storage.session.get('desired').then(({desired})=>{if(desired&&!closing){snapshot.connected=false;publish('Прокси недоступен. Трафик остаётся заблокированным.');}});});
 

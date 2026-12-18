@@ -446,7 +446,7 @@ func applyStagedApplication(root string) error {
 			}
 		}
 		if reverse != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			e := reverse.WaitVerified(ctx)
 			cancel()
 			cause = errors.Join(cause, e)
@@ -487,7 +487,7 @@ func applyStagedApplication(root string) error {
 	}
 	if spec.Browser {
 		lease := &chromeUpdateLease{version: spec.Version, contact: contactVPNPeer, released: true}
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		err = lease.WaitVerified(ctx)
 		cancel()
 		if err != nil {
