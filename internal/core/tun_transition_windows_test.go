@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -44,6 +45,10 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dnsServer, err := fixturePhysicalDNS(physical)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("APPDATA", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	bridge, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -57,7 +62,7 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 			if e != nil {
 				return
 			}
-			go servePhysicalFixtureSOCKS(c, physical)
+			go servePhysicalFixtureSOCKS(c, physical, dnsServer)
 		}
 	}()
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "CONNECT traffic fixture") }))
@@ -144,7 +149,37 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 	}
 }
 
-func servePhysicalFixtureSOCKS(c net.Conn, physical int) {
+// The test server stands in for a remote VPN server. Its DNS egress must
+// not accidentally use Windows's new TUN DNS configuration.
+func fixturePhysicalDNS(physical int) (string, error) {
+	size := uint32(15000)
+	for attempt := 0; attempt < 3; attempt++ {
+		buf := make([]byte, size)
+		head := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0]))
+		err := windows.GetAdaptersAddresses(windows.AF_INET, 0, 0, head, &size)
+		if err == windows.ERROR_BUFFER_OVERFLOW {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		for a := head; a != nil; a = a.Next {
+			if int(a.IfIndex) != physical {
+				continue
+			}
+			for d := a.FirstDnsServerAddress; d != nil; d = d.Next {
+				ip := d.Address.IP()
+				if ip.To4() != nil && !ip.IsLoopback() {
+					return net.JoinHostPort(ip.String(), "53"), nil
+				}
+			}
+		}
+		break
+	}
+	return "", fmt.Errorf("physical IPv4 DNS server is unavailable")
+}
+
+func servePhysicalFixtureSOCKS(c net.Conn, physical int, dnsServer string) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
 	var greeting [2]byte
@@ -200,7 +235,7 @@ func servePhysicalFixtureSOCKS(c net.Conn, physical int) {
 	}
 	d.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		resolver := net.Dialer{Timeout: 3 * time.Second, Control: bind}
-		return resolver.DialContext(ctx, network, addr)
+		return resolver.DialContext(ctx, network, dnsServer)
 	}}
 	upstream, e := d.Dial("tcp4", net.JoinHostPort(host, fmt.Sprint(binary.BigEndian.Uint16(port[:]))))
 	if e != nil {
