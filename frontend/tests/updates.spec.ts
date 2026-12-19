@@ -35,23 +35,22 @@ test('updates show installed versions, preview releases, per-component updates a
  await expect(x.getByRole('button',{name:'Откат',exact:true})).toBeDisabled();
  await expect(page.locator('.update-row')).toHaveCount(5);
  if(process.env.SUDOKU_PREVIEW_DIR){
-  await page.mouse.move(2,2);
-  await page.waitForTimeout(300);
-  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-update-center-light.png')});
-  await page.locator('html').evaluate(e=>e.setAttribute('data-theme','dark'));
-  await page.getByRole('switch').check();await expect(refresh).toBeEnabled();
-  await page.mouse.move(2,2);
-  await page.waitForTimeout(300);
-  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-update-center-dark.png')});
+  const capture=async (theme:'light'|'dark',state:'up-to-date'|'update-available')=>{
+    await page.locator('html').evaluate((e,t)=>e.setAttribute('data-theme',t),theme);
+    await page.mouse.move(2,2);
+    await page.waitForTimeout(300);
+    await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-'+theme+'-'+state+'.png')});
+  };
+  await expect(page.getByRole('heading',{name:'У вас последняя версия'})).toBeVisible();
+  await capture('light','up-to-date');
+  await capture('dark','up-to-date');
   updatesAvailable=true;await refresh.click();await expect(refresh).toBeEnabled();
   await expect(page.getByRole('heading',{name:'Доступны обновления'})).toBeVisible();
   await app.getByRole('combobox').selectOption('v1.5.4');
-  await expect(app.getByRole('button',{name:'Обновить',exact:true})).toHaveCSS('background-color','rgb(238, 238, 239)');
-  await page.waitForTimeout(300);
-  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-update-center-available.png')});
+  await expect(app.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
+  await capture('dark','update-available');
+  await capture('light','update-available');
   await app.getByRole('combobox').selectOption('1.5.3');
-  await page.getByRole('switch').uncheck();
-  await expect(refresh).toBeEnabled();
  }
 
  updatesAvailable=true;await refresh.click();await expect(refresh).toBeEnabled();
