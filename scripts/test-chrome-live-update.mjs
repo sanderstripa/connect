@@ -4,19 +4,18 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 const [extension, data, oldVersion, newVersion] = process.argv.slice(2);
 const profile=path.join(data,'chrome-profile');
+const extensionID='gmhibjohmhkchkongeibochdfidjiiic';
 await fs.mkdir(path.join(profile,'Default'),{recursive:true});
-// Seed only a brand-new test profile with the user's documented developer-mode
-// installation setting; the product never edits browser preferences.
+// Only the disposable browser uses the official CDP unpacked installer.
+// Unlike --load-extension, this actually installs the unpacked extension
+// into the profile, as the normal Load unpacked UI does.
 await fs.writeFile(path.join(profile,'Default','Preferences'),JSON.stringify({extensions:{ui:{developer_mode:true}}}),{flag:'wx'});
-// Launch a normal Chromium process. Do not leave a DevTools debugger
-// attached to the worker while it reloads: that changes MV3 lifetime.
 const chrome=spawn(chromium.executablePath(),[
-  '--user-data-dir='+profile,'--remote-debugging-port=0',
-  '--disable-extensions-except='+extension,'--load-extension='+extension,
-  '--enable-unsafe-extension-debugging', // CFT command-line loader, test only
-  '--no-first-run','--no-default-browser-check','chrome://extensions/'
-],{stdio:['ignore','ignore','pipe'],windowsHide:false});
+  '--user-data-dir='+profile,'--remote-debugging-pipe','--enable-unsafe-extension-debugging',
+  '--no-first-run','--no-default-browser-check','--enable-logging=stderr','about:blank'
+],{stdio:['ignore','ignore','pipe','pipe','pipe'],windowsHide:false});
 chrome.stderr.on('data',data=>{if(/extension|native messaging/i.test(String(data)))process.stderr.write(data);});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let quitting=false;
 const quit=new Promise(resolve=>{
   process.stdin.resume();
@@ -24,89 +23,87 @@ const quit=new Promise(resolve=>{
   process.stdin.once('data',stop);
   process.stdin.once('end',stop);
 });
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let port;
-const until=Date.now()+60000;
-while(Date.now()<until){
-  try{port=Number((await fs.readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split(/\r?\n/)[0]);if(port)break;}catch{}
-  if(chrome.exitCode!==null)throw new Error('Chromium exited before startup: '+chrome.exitCode);
-  await sleep(200);
-}
-if(!port)throw new Error('Chromium DevToolsActivePort missing');
-const cdp=async (target,expression)=>{
-  const socket=new WebSocket(target.webSocketDebuggerUrl);
-  const connect=new Promise((resolve,reject)=>{
-    socket.addEventListener('open',resolve,{once:true});
-    socket.addEventListener('error',reject,{once:true});
+let seq=0,buffer='',pending=new Map();
+chrome.stdio[4].setEncoding('utf8');
+chrome.stdio[4].on('data',chunk=>{
+  buffer+=chunk;
+  let index;
+  while((index=buffer.indexOf('\0'))!==-1){
+    const raw=buffer.slice(0,index);buffer=buffer.slice(index+1);
+    if(!raw)continue;
+    const message=JSON.parse(raw);
+    const p=pending.get(message.id);
+    if(!p)continue;
+    pending.delete(message.id);clearTimeout(p.timer);
+    if(message.error)p.reject(new Error(JSON.stringify(message.error)));else p.resolve(message.result);
+  }
+});
+chrome.on('exit',code=>{
+  for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('Chrome exited: '+code));}
+  pending.clear();
+});
+const command=(method,params={},sessionId,timeout=5000)=>new Promise((resolve,reject)=>{
+  const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(new Error(method+' timed out'));},timeout);
+  pending.set(id,{resolve,reject,timer});
+  chrome.stdio[3].write(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})})+'\0',e=>{
+    if(e){clearTimeout(timer);pending.delete(id);reject(e);}
   });
-  const result=new Promise((resolve,reject)=>{
-    socket.addEventListener('message',event=>{
-      const response=JSON.parse(event.data);
-      if(response.id!==1)return;
-      if(response.error||response.result?.exceptionDetails)reject(new Error(JSON.stringify(response.error||response.result.exceptionDetails)));
-      else resolve(response.result?.result?.value);
-    });
-    socket.addEventListener('close',()=>reject(new Error('worker debugger closed')),{once:true});
-  });
+});
+const targets=async()=> (await command('Target.getTargets')).targetInfos;
+const evaluate=async(targetId,expression)=>{
+  const {sessionId}=await command('Target.attachToTarget',{targetId,flatten:true});
   try{
-    await connect;
-    socket.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true}}));
-    return await Promise.race([result,sleep(3000).then(()=>{throw new Error('worker evaluation timed out');})]);
-  }finally{socket.close();}
+    const r=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);
+    if(r.exceptionDetails)throw new Error(JSON.stringify(r.exceptionDetails));
+    return r.result.value;
+  }finally{await command('Target.detachFromTarget',{sessionId}).catch(()=>{});}
 };
-const targets=()=>fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json()).catch(()=>[]);
-// The CFT-only command-line installation has a separate Chromium debugging
-// safeguard from the regular Load unpacked UI. Do not carry that switch into
-// any shipped application or browser launch path.
 const worker=async version=>{
   const deadline=Date.now()+45000;
   while(Date.now()<deadline){
-    const list=await targets();
-    for(const target of list){
+    for(const target of await targets()){
       if(target.type!=='service_worker'||!target.url.endsWith('/background.js'))continue;
-      try{
-        const actual=await cdp(target,'chrome.runtime.getManifest().version');
-        if(actual===version)return target;
-      }catch{}
+      try{if(await evaluate(target.targetId,'chrome.runtime.getManifest().version')===version)return target.targetId;}catch{}
     }
     await sleep(250);
   }
   throw new Error('Chromium worker did not load '+version);
 };
+const diagnostic=async()=>{
+  try{
+    const entries=(await command('Extensions.getExtensions')).extensions;
+    const saved=await command('Extensions.getStorageItems',{id:extensionID,storageArea:'local',keys:['connectPendingAppUpdate','connectCIData']}).catch(e=>({error:e.message}));
+    console.log('Chrome diagnostic:',JSON.stringify({entries,saved,targets:(await targets()).map(t=>({type:t.type,url:t.url}))}));
+  }catch(e){console.log('Chrome diagnostic unavailable:',e.message);}
+};
 try{
+  const {id}=await command('Extensions.loadUnpacked',{path:path.resolve(extension)},undefined,30000);
+  if(id!==extensionID)throw new Error('Unexpected unpacked extension identity: '+id);
   const old=await worker(oldVersion);
-  await cdp(old,'(async()=>{await chrome.storage.local.set({connectCIData:"preserve"});await ensureUpdatePeer();return true;})()');
+  await evaluate(old,'(async()=>{await chrome.storage.local.set({connectCIData:"preserve"});await ensureUpdatePeer();return true;})()');
   await fs.writeFile(path.join(data,'chrome-fixture-ready'),'ok');
-  console.log('Old Chrome worker initialized; DevTools detached');
-  // The actual updater must complete and independently acknowledge the new
-  // worker BEFORE we attach CDP to it to inspect preserved extension data.
-  let verify=false;
+  console.log('Old Chrome worker initialized; DevTools worker session detached');
+  // Browser-level diagnostics never attach to, reload, or wake a worker.
+  // Wait for the updater to independently acknowledge the new worker first.
+  let verify=false,lastDiagnostic=0;
   await Promise.race([quit,(async()=>{
     while(!quitting){
       try{await fs.stat(path.join(data,'chrome-verify-request'));verify=true;return;}catch{}
+      if(Date.now()-lastDiagnostic>5000){lastDiagnostic=Date.now();await diagnostic();}
       await sleep(250);
     }
   })()]);
   if(verify){
     const updated=await worker(newVersion);
-    const sentinel=await cdp(updated,'(async()=> (await chrome.storage.local.get("connectCIData")).connectCIData)()');
+    const sentinel=await evaluate(updated,'(async()=> (await chrome.storage.local.get("connectCIData")).connectCIData)()');
     if(sentinel!=='preserve')throw new Error('Chrome extension storage changed');
     await fs.writeFile(path.join(data,'chrome-confirmed'),'ok');
     console.log('New Chrome worker and retained storage independently confirmed');
     await quit;
-  }else{
-    try{const management=(await targets()).find(t=>t.type==='page'&&t.url.startsWith('chrome://extensions'));if(!management)throw new Error('extensions page not available');console.log('Chrome extension diagnostic:',await cdp(management,`(async()=> (await chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true})).filter(x=>x.id==='gmhibjohmhkchkongeibochdfidjiiic').map(x=>({version:x.version,state:x.state,disableReasons:x.disableReasons,runtimeErrors:x.runtimeErrors,manifestErrors:x.manifestErrors})))()`));}catch(e){console.log('Chrome diagnostic unavailable:',e.message);}
-  }
+  }else await diagnostic();
 }finally{
-  // Shut down only the browser process created by this isolated test.
   if(chrome.exitCode===null){
-    try{
-      const browserTarget=await fetch('http://127.0.0.1:'+port+'/json/version').then(r=>r.json());
-      const socket=new WebSocket(browserTarget.webSocketDebuggerUrl);
-      await new Promise(resolve=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',resolve,{once:true});});
-      if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({id:1,method:'Browser.close'}));
-      socket.close();
-    }catch{}
+    await command('Browser.close').catch(()=>{});
     await Promise.race([new Promise(r=>chrome.once('exit',r)),sleep(5000)]);
     if(chrome.exitCode===null)chrome.kill();
   }
