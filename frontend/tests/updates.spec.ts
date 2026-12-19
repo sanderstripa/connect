@@ -6,12 +6,13 @@ const ids=Object.fromEntries([...bindings.matchAll(/export function (\w+)\([^]*?
 test('updates show installed versions, preview releases, per-component updates and rollback',async({page})=>{
  let cfg:any={version:7,activeNodeId:'',nodes:[],routing:{proxyMode:'global',customRules:''},tun:{enabled:true},core:{autoStart:false},ui:{theme:'light',language:'ru'}};
  const versions:any={app:'1.5.3',xray:'v26.11.9',sudoku:'v0.5.2-1+connect.1.5.3',geo:'202612182203',amneziawg:'v1.5.3'};const previous:any={geo:'202612172203'};const calls:any[]=[];let appProgress={phase:'available',downloaded:0,total:0};
- const catalog:any={amneziawg:[{version:'v1.5.3',prerelease:false}],app:[{version:'v1.5.4',prerelease:false},{version:'v1.5.3',prerelease:false},{version:'v1.5.2',prerelease:false}],xray:[{version:'v26.12.1-rc.2',prerelease:true},{version:'v26.12.1',prerelease:false}],sudoku:[{version:'v0.5.2-1+connect.1.5.3',prerelease:false}],geo:[{version:'202612182203',prerelease:false}]};
+ let updatesAvailable=false;
+ const catalog:any={amneziawg:[{version:'v1.5.3',prerelease:false}],app:[{version:'v1.5.4',prerelease:false},{version:'v1.5.3',prerelease:false},{version:'v1.5.2',prerelease:false}],xray:[{version:'v26.12.1-rc.2',prerelease:true},{version:'v26.12.1',prerelease:false},{version:'v26.11.9',prerelease:false}],sudoku:[{version:'v0.5.2-1+connect.1.5.3',prerelease:false}],geo:[{version:'202612182203',prerelease:false}]};
  page.on('dialog',()=>{throw new Error('Updates must start without a confirmation dialog')});
  await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=req.args.methodName?.split('.').pop()||ids[req.args.methodID];const args=req.args.args||[];
  if(method==='GetConfig')result=cfg;if(method==='GetState')result={running:false,traffic:{recentBandwidth:[]},recentLogs:[],kernel:{}};
  if(method==='SaveConfig')cfg=args[0];
- if(method==='GetUpdateStatus'){const [id,check,preview]=args;calls.push({method,id,check,preview});result={id,installed:versions[id],previous:previous[id]||'',source:'official/repository',releases:check?catalog[id].filter((r:any)=>preview||!r.prerelease):[],error:''}}
+ if(method==='GetUpdateStatus'){const [id,check,preview]=args;calls.push({method,id,check,preview});result={id,installed:versions[id],previous:previous[id]||'',source:'official/repository',releases:check?catalog[id].filter((r:any)=>(preview||!r.prerelease)&&(updatesAvailable||compareVersion(id,r.version,versions[id])!==1)):[],error:''}}
  if(method==='GetApplicationUpdateProgress')result=appProgress;
  if(method==='PrepareApplicationUpdate'){calls.push({method,version:args[0]});appProgress={phase:'downloading',downloaded:50,total:100};await new Promise(r=>setTimeout(r,700));appProgress={phase:'installing',downloaded:100,total:100};await new Promise(r=>setTimeout(r,700));appProgress={phase:'ready',downloaded:100,total:100};result=null;}
  if(method==='RestartApplicationUpdate'){calls.push({method});appProgress={phase:'restarting',downloaded:100,total:100};result=null;}
@@ -21,8 +22,10 @@ test('updates show installed versions, preview releases, per-component updates a
  await page.goto('/');await page.getByRole('button',{name:'Настройки',exact:true}).click();
  await page.getByRole('button',{name:'Обновление',exact:true}).click();
  await expect(page.getByRole('heading',{name:'ОБНОВЛЕНИЯ',exact:true})).toBeVisible();
- const refresh=page.getByRole('button',{name:'Проверить все обновления',exact:true});
+ const refresh=page.getByRole('button',{name:'Проверить обновления',exact:true});
  await expect(refresh).toBeEnabled();
+ await expect(page.getByRole('heading',{name:'У вас последняя версия'})).toBeVisible();
+ await expect(page.locator('.updates-heading button')).toHaveCount(1);
  const x=page.getByRole('article',{name:'Xray',exact:true});
  const app=page.getByRole('article',{name:'Приложение',exact:true});
  const select=x.getByRole('combobox');
@@ -34,21 +37,25 @@ test('updates show installed versions, preview releases, per-component updates a
  if(process.env.SUDOKU_PREVIEW_DIR){
   await page.mouse.move(2,2);
   await page.waitForTimeout(300);
-  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-updates-light.png')});
+  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-update-center-light.png')});
   await page.locator('html').evaluate(e=>e.setAttribute('data-theme','dark'));
   await page.getByRole('switch').check();await expect(refresh).toBeEnabled();
   await page.mouse.move(2,2);
   await page.waitForTimeout(300);
-  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-updates-dark.png')});
+  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-update-center-dark.png')});
+  updatesAvailable=true;await refresh.click();await expect(refresh).toBeEnabled();
+  await expect(page.getByRole('heading',{name:'Доступны обновления'})).toBeVisible();
   await app.getByRole('combobox').selectOption('v1.5.4');
   await expect(app.getByRole('button',{name:'Обновить',exact:true})).toHaveCSS('background-color','rgb(238, 238, 239)');
-  await page.waitForTimeout(200);
-  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-updates-available.png')});
+  await page.waitForTimeout(300);
+  await page.screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'CONNECT-update-center-available.png')});
   await app.getByRole('combobox').selectOption('1.5.3');
   await page.getByRole('switch').uncheck();
   await expect(refresh).toBeEnabled();
  }
 
+ updatesAvailable=true;await refresh.click();await expect(refresh).toBeEnabled();
+ await expect(page.getByRole('heading',{name:'Доступны обновления'})).toBeVisible();
  const before=await x.getByRole('button').boundingBox();
  await select.selectOption('v26.12.1');
  await expect(x.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
