@@ -1,133 +1,178 @@
 <script lang="ts">
 import { ref } from 'vue';
-
-type Release={version:string;prerelease:boolean;published:string};
+type Release={version:string;prerelease:boolean;published?:string};
 type Component={id:string;installed:string;build?:string;previous:string;releases:Release[];error:string;source:string};
-const items=ref<Record<string,Component>>({}),selected=ref<Record<string,string>>({}),working=ref(''),notice=ref('');
+const items=ref<Record<string,Component>>({}), selected=ref<Record<string,string>>({}), working=ref(''), operation=ref<'install'|'rollback'|''>('');
 const previews=ref(localStorage.getItem('connect-update-preview')==='true');
-const catalogLifetime = 60_000;
-const checkedAt: Record<string, number> = {};
+const catalogLifetime=60_000;
+const checkedAt:Record<string,number>={};
 </script>
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue';
-import AppUpdateActions from './components/AppUpdateActions.vue';
+import { computed,onMounted,onUnmounted } from 'vue';
+import { ArrowLeft,ChevronDown,RefreshCw } from 'lucide-vue-next';
 import { useTransientError } from './composables/useTransientError';
+import { compareVersion,sameVersion,displayVersion } from './updateVersions';
 import { Call } from '@wailsio/runtime';
-const {error: problem, show: showProblem, dismiss: dismissProblem} = useTransientError();
+const {error:problem,show:showProblem,dismiss:dismissProblem,track}=useTransientError();
 const props=defineProps<{language:string;running:boolean}>();
-const en=computed(()=>props.language==='en');
-const text=(ru:string,eng:string)=>en.value?eng:ru;
+const emit=defineEmits<{back:[]}>();
+const text=(ru:string,en:string)=>props.language==='en'?en:ru;
 const ids=['app','xray','geo','sudoku','amneziawg'];
 const name=(id:string)=>({app:text('Приложение','Application'),xray:'Xray',geo:'GeoIP / GeoSite',sudoku:'Sudoku',amneziawg:'AmneziaWG'}[id]||id);
-const sameVersion=(id:string)=>!!selected.value[id]&&selected.value[id].replace(/^v/,'')===items.value[id]?.installed.replace(/^v/,'');
 const call=(method:string,...args:unknown[])=>Call.ByName('main.App.'+method,...args);
-const latestMatches = (id: string) => {
-  const item = items.value[id];
-  const latest = item?.releases?.[0];
-  return latest && latest.version.replace(/^v/, '') === item.installed.replace(/^v/, '');
-};
-async function status(id: string, check: boolean) {
-  const item = await call('GetUpdateStatus', id, check, previews.value) as Component;
-  items.value[id] = item;
-  selected.value[id] = item.releases?.[0]?.version || '';
-  if (check && !item.error) checkedAt[id] = Date.now();
-  if (item.error) { delete checkedAt[id]; showProblem(name(id)+': '+item.error); }
+const notice=ref('');
+const installed=(id:string)=>items.value[id]?.installed||'';
+const atInstalled=(id:string)=>sameVersion(selected.value[id]||'',installed(id));
+function options(id:string):Release[] {
+  const item=items.value[id]; if(!item)return [];
+  const all=[...(item.releases||[]).filter(r=>previews.value||!r.prerelease).map(r=>({...r}))];
+  for(const version of [item.installed,item.previous]) {
+    if(version && !all.some(r=>sameVersion(r.version,version))) all.push({version,prerelease:false});
+  }
+  // Prefer the actual installed spelling so the select value always matches.
+  const current=all.find(r=>sameVersion(r.version,item.installed));
+  if(current && item.installed) current.version=item.installed;
+  return all.sort((a,b)=>compareVersion(id,b.version,a.version) ?? ((b.published||'').localeCompare(a.published||'')));
 }
-async function perform(key:string,fn:()=>Promise<unknown>){if(working.value)return;working.value=key;dismissProblem();notice.value='';try{await fn()}catch(e){showProblem(e instanceof Error?e.message:String(e))}finally{working.value=''}}
-async function checkStatus(id: string) {
-  try {
-    if (!items.value[id]) await status(id, false);
-    await status(id, true);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const previous = items.value[id] ?? {id, installed:'', previous:'', source:''};
-    items.value[id] = {...previous, releases:[], error:message};
-    selected.value[id] = '';
-    delete checkedAt[id];
-    showProblem(name(id)+': '+message);
+const previous=(id:string)=>{
+  const item=items.value[id]; if(!item)return '';
+  if(item.previous && !sameVersion(item.previous,item.installed))return item.previous;
+  if(id==='app')return options(id).find(r=>compareVersion(id,r.version,item.installed)===-1)?.version||'';
+  return '';
+};
+const direction=(id:string)=>compareVersion(id,selected.value[id]||'',installed(id));
+const target=(id:string)=>atInstalled(id)?previous(id):selected.value[id]||'';
+const versionLabel=(id:string)=>displayVersion(selected.value[id]||installed(id),id)|| (items.value[id]?text('Не определено','Unavailable'):'…');
+function resetSelection(id:string){selected.value[id]=installed(id)}
+async function status(id:string,check:boolean){
+  const item=await call('GetUpdateStatus',id,check,previews.value) as Component;
+  items.value[id]=item;
+  resetSelection(id);
+  if(check&&!item.error)checkedAt[id]=Date.now();
+  if(item.error){delete checkedAt[id];showProblem(name(id)+': '+item.error)}
+}
+async function perform(key:string,fn:()=>Promise<unknown>){
+  if(working.value)return;
+  working.value=key;dismissProblem();notice.value='';
+  try{await fn()}catch(e){showProblem(e instanceof Error?e.message:String(e))}
+  finally{working.value='';operation.value=''}
+}
+async function checkStatus(id:string){
+  try{if(!items.value[id])await status(id,false);await status(id,true)}
+  catch(e){
+    const message=e instanceof Error?e.message:String(e);
+    const old=items.value[id]||{id,installed:'',previous:'',source:''};
+    items.value[id]={...old,releases:[],error:message};resetSelection(id);delete checkedAt[id];showProblem(name(id)+': '+message)
   }
 }
-async function check(id:string){await perform(id,()=>checkStatus(id))}
-async function checkAll(force = true) {
-  const pending = ids.filter(id => force || Date.now() - (checkedAt[id] ?? 0) >= catalogLifetime);
-  if (pending.length) await perform('all', () => Promise.all(pending.map(checkStatus)));
+async function checkAll(force=true){
+  if(blocked.value)return;
+  const pending=ids.filter(id=>force||Date.now()-(checkedAt[id]||0)>=catalogLifetime);
+  if(pending.length)await perform('all',()=>Promise.all(pending.map(checkStatus)));
 }
-function previewChanged() {
+function previewChanged(){
   localStorage.setItem('connect-update-preview',String(previews.value));
-  for (const id of ids) delete checkedAt[id];
-  for (const item of Object.values(items.value)) item.releases = [];
-  selected.value = {};
-  void checkAll();
+  for(const id of ids){delete checkedAt[id];if(items.value[id])items.value[id].releases=[];resetSelection(id)}
+  void checkAll()
 }
-type AppProgress = {phase:'available'|'downloading'|'installing'|'ready'|'restarting'|'failed';downloaded:number;total:number;error?:string};
-const progress = ref<AppProgress>({phase:'available',downloaded:0,total:0});
-const appPhase = computed(() => progress.value.phase === 'failed' ? 'available' : progress.value.phase);
-const appBusy = computed(() => appPhase.value !== 'available');
-const blocked = computed(() => !!working.value || appBusy.value);
-let timer: ReturnType<typeof setInterval> | undefined;
-let polling = false;
-async function pollAppProgress() {
- if (polling) return;
- polling = true;
- try {
-  const state = await call('GetApplicationUpdateProgress') as AppProgress;
-  if (state?.phase) progress.value = state;
- } catch { /* the action itself reports RPC failures */ }
- finally {polling=false}
+type AppProgress={phase:'available'|'downloading'|'installing'|'ready'|'restarting'|'failed';downloaded:number;total:number;error?:string};
+const progress=ref<AppProgress>({phase:'available',downloaded:0,total:0});
+const appPhase=computed(()=>progress.value.phase==='failed'?'available':progress.value.phase);
+const blocked=computed(()=>!!working.value||appPhase.value!=='available');
+let timer:ReturnType<typeof setInterval>|undefined,polling=false;
+async function pollAppProgress(){
+  if(polling)return;polling=true;
+  try{
+    const state=await call('GetApplicationUpdateProgress') as AppProgress;
+    if(state?.phase){progress.value=state;if(state.phase==='failed')track('application-update',state.error||'');else track('application-update','')}
+  }catch{/* Action RPC reports failures */}
+  finally{polling=false}
 }
-async function prepareApp(version:string) {
- await perform('app',async()=>{
-  progress.value={phase:'downloading',downloaded:0,total:0};
-  try {await call('PrepareApplicationUpdate',version);await pollAppProgress();}
-  catch(e){progress.value={phase:'failed',downloaded:0,total:0};throw e;}
- });
+function actionLabel(id:string){
+  if(id==='app'){
+    if(appPhase.value==='downloading')return text('Загрузка…','Downloading…');
+    if(appPhase.value==='installing')return text('Установка…','Installing…');
+    if(appPhase.value==='ready')return text('Перезапуск','Restart');
+    if(appPhase.value==='restarting')return text('Перезапуск…','Restarting…');
+  }
+  if(working.value===id)return operation.value==='rollback'?text('Откат…','Rolling back…'):text('Установка…','Installing…');
+  if(atInstalled(id)||direction(id)===-1)return text('Откат','Roll back');
+  if(direction(id)===1)return text('Обновить','Update');
+  return text('Установить','Install');
 }
-async function restartApp(){
- await perform('app',async()=>{await call('RestartApplicationUpdate');await pollAppProgress()});
+function primary(id:string){return id==='app'&&appPhase.value==='ready'||!atInstalled(id)&&direction(id)!==-1}
+function canAct(id:string){
+  if(id==='app'&&appPhase.value==='ready')return !working.value;
+  return !blocked.value&&!!target(id)&&!(atInstalled(id)&&!previous(id));
 }
-const previousApp=computed(()=>{const c=items.value.app;if(c?.previous)return c.previous;if(!c?.releases)return '';const current=c.installed.replace(/^v/,'');return c.releases.find(r=>r.version.replace(/^v/,'')!==current&&compareVersion(r.version,c.installed)<0)?.version||''});
-function compareVersion(a:string,b:string){const x=a.replace(/^v/,'').split(/[.+-]/).map(Number),y=b.replace(/^v/,'').split(/[.+-]/).map(Number);for(let i=0;i<3;i++){const d=(x[i]||0)-(y[i]||0);if(d)return d}return 0;}
-async function install(id:string,version:string){
- if(!version)return;
- if(id==='app'){await prepareApp(version);return;}
- await perform(id,async()=>{await call('UpdateComponent',id,version);delete checkedAt[id];await checkStatus(id);notice.value=text('Установлено. Переподключите VPN, чтобы использовать новую версию.','Installed. Reconnect VPN to use the new version.')});
+async function act(id:string){
+  if(!canAct(id))return;
+  if(id==='app'&&appPhase.value==='ready'){
+    await perform('app',async()=>{await call('RestartApplicationUpdate');await pollAppProgress()});return
+  }
+  const version=target(id);
+  const restoring=atInstalled(id)||direction(id)===-1;
+  const useLocal=id!=='app'&&!!items.value[id]?.previous&&sameVersion(version,items.value[id].previous);
+  // Preserve the actual catalog spelling for downloads.
+  const release=items.value[id]?.releases?.find(r=>sameVersion(r.version,version));
+  await perform(id,async()=>{
+    operation.value=restoring?'rollback':'install';
+    if(id==='app'){
+      progress.value={phase:'downloading',downloaded:0,total:0};
+      try{await call('PrepareApplicationUpdate',release?.version||version);await pollAppProgress()}
+      catch(e){progress.value={phase:'failed',downloaded:0,total:0};throw e}
+      return
+    }
+    if(useLocal)await call('RollbackComponent',id);
+    else await call('UpdateComponent',id,release?.version||version);
+    delete checkedAt[id];await checkStatus(id);
+    notice.value=text('Переподключите VPN, чтобы применить изменения.','Reconnect VPN to apply changes.');
+  })
 }
-async function rollback(id:string){
- if(id==='app'){await install(id,previousApp.value);return}
- const version=items.value[id]?.previous;if(!version)return;
- await perform(id,async()=>{await call('RollbackComponent',id);delete checkedAt[id];await checkStatus(id);notice.value=text('Предыдущая версия восстановлена. Переподключите VPN.','Previous version restored. Reconnect VPN.')});
-}
-onMounted(() => {void checkAll(false);void pollAppProgress();timer=setInterval(()=>void pollAppProgress(),250);});
+onMounted(()=>{for(const id of ids)resetSelection(id);void pollAppProgress();void checkAll(false);timer=setInterval(()=>void pollAppProgress(),250)});
 onUnmounted(()=>{if(timer)clearInterval(timer)});
 </script>
 <template>
- <section class="updates-panel">
- <p v-if="problem" class="notice error" role="alert"><span class="notice-symbol" aria-hidden="true">!</span><span>{{problem}}</span></p>
- <div v-if="working" class="ui-progress" role="progressbar" :aria-label="text('Обработка…','Working…')"></div>
-  <div class="updates-intro"><p class="hint">{{text('Установленные версии и доступные выпуски. Ядра общие для приложения и расширения.','Installed versions and available releases. Components are shared by the app and extension.')}}</p>
-  <label class="toggle-row">{{text('Предварительные выпуски','Pre-release versions')}}<input type="checkbox" role="switch" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch"/></label>
-  <button class="text-row" :disabled="blocked" @click="checkAll()">{{working==='all'?text('Проверка…','Checking…'):text('Проверить всё','Check all')}}</button></div>
-  <article v-for="id in ids" :key="id" class="update-card" :aria-label="name(id)">
-   <div class="update-heading"><h2>{{name(id)}}</h2><button :disabled="blocked" @click="check(id)">{{working===id?text('Подождите…','Please wait…'):text('Проверить','Check')}}</button></div>
-   <p class="update-installed">{{text('Установлено','Installed')}} <strong>{{items[id]?.installed || (items[id] ? text('Не определено','Unavailable') : '…')}}</strong></p>
-   <p v-if="items[id]?.build" class="update-source">{{items[id].build}}</p>
-   <p v-if="items[id]?.source" class="update-source"><a :href="'https://github.com/'+items[id].source" target="_blank" rel="noopener noreferrer">{{text('Источник обновлений','Update source')}}</a></p>
-   <p v-if="items[id]?.releases?.[0]" class="update-source">
-    {{text('Последняя доступная версия','Latest available version')}} {{items[id].releases[0].version}}
-    <span v-if="latestMatches(id)"> · {{text('Уже установлена','Already installed')}}</span>
-   </p>
-   <label v-if="items[id]?.releases?.length" class="release-label">{{text('Доступные версии','Available versions')}}
-    <span class="ui-select-field"><select class="ui-select" v-model="selected[id]" :disabled="blocked" :aria-label="name(id)+' '+text('версия','version')"><option v-for="release in items[id].releases" :key="release.version" :value="release.version">{{release.version}}{{release.prerelease?text(' · предварительная',' · pre-release'):''}}</option></select><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
-   </label>
-   <AppUpdateActions v-if="id==='app'" :phase="appPhase" :language="language" :downloaded="progress.downloaded" :total="progress.total" :can-update="!blocked&&!!selected[id]" :can-rollback="!blocked&&!!previousApp" :installed="sameVersion(id)" :previous="previousApp" @update="install(id,selected[id])" @rollback="rollback(id)" @restart="restartApp"/>
-   <div v-else class="update-actions">
-    <button class="primary" :disabled="!!working||!selected[id]||sameVersion(id)||(id==='app'&&running)" @click="install(id,selected[id])">{{sameVersion(id)?text('Уже установлено','Already installed'):text('Установить','Install')}}</button>
-    <button class="secondary" :disabled="!!working||!(id==='app'?previousApp:items[id]?.previous)||(id==='app'&&running)" @click="rollback(id)">{{text('Откат','Roll back')}}<span v-if="id==='app'?previousApp:items[id]?.previous"> · {{id==='app'?previousApp:items[id].previous}}</span></button>
-   </div>
-  </article>
-  <p v-if="notice" class="hint" role="status">{{notice}}</p>
- </section>
+  <section class="updates-panel">
+    <div class="page-heading updates-heading">
+      <button class="icon-button" :aria-label="text('Назад','Back')" @click="emit('back')"><ArrowLeft :size="18"/></button>
+      <h1>{{text('ОБНОВЛЕНИЯ','UPDATES')}}</h1>
+      <button class="primary check-all" :disabled="blocked" :title="text('Проверить все обновления','Check all updates')" :aria-label="text('Проверить все обновления','Check all updates')" :aria-busy="working==='all'" @click="checkAll()"><RefreshCw :size="19" :class="{spinning:working==='all'}"/></button>
+    </div>
+    <label class="toggle-row preview-row">{{text('Предварительные выпуски','Pre-release versions')}}<input type="checkbox" role="switch" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch"/></label>
+    <article v-for="id in ids" :key="id" class="update-row" :aria-label="name(id)">
+      <h2>{{name(id)}}</h2>
+      <span class="ui-select-field version-field" :title="versionLabel(id)">
+        <span class="version-value" aria-hidden="true">{{versionLabel(id)}}</span>
+        <select class="ui-select" v-model="selected[id]" :disabled="blocked||!options(id).length" :aria-label="name(id)+' '+text('версия','version')">
+          <option v-if="!installed(id)" value="">{{text('Не определено','Unavailable')}}</option>
+          <option v-for="release in options(id)" :key="release.version" :value="release.version">{{displayVersion(release.version,id)}}{{sameVersion(release.version,installed(id))?text(' · установлена',' · installed'):release.prerelease?text(' · предварительная',' · pre-release'):''}}</option>
+        </select>
+        <ChevronDown :size="14"/>
+      </span>
+      <button class="row-action" :class="primary(id)?'primary':'secondary'" :disabled="!canAct(id)" :title="atInstalled(id)&&previous(id)?text('Откат к ','Roll back to ')+displayVersion(previous(id),id):undefined" @click="act(id)">{{actionLabel(id)}}</button>
+    </article>
+    <p v-if="notice" class="hint update-notice" role="status">{{notice}}</p>
+    <p v-if="problem" class="notice error" role="alert"><span class="notice-symbol" aria-hidden="true">!</span><span>{{problem}}</span></p>
+  </section>
 </template>
 <style scoped>
-.updates-panel{padding-bottom:12px}.updates-intro{margin-bottom:16px}.updates-intro .toggle-row{font-size:11px;gap:12px}.updates-intro .text-row{font-size:11px}.update-card{border-top:1px solid var(--line);padding:16px 0}.update-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.update-heading h2{font-size:13px;font-weight:500;margin:0}.update-heading button{font-size:11px;color:var(--muted);padding:4px}.update-installed{font-size:11px;color:var(--muted);margin:8px 0 4px;overflow-wrap:anywhere}.update-installed strong{display:inline;font-weight:500;color:var(--text);margin-left:4px}.update-source a{color:inherit;text-decoration:none}.update-source a:hover{text-decoration:underline}.update-source{font-size:11px;color:var(--muted);margin:0 0 8px;overflow-wrap:anywhere}.release-label{display:block;font-size:12px;color:var(--muted);margin-top:12px}.update-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.update-actions .primary{width:auto}.update-card .hint{font-size:11px;line-height:1.6;margin:8px 0}.update-error{overflow-wrap:anywhere}
+.updates-panel{padding-bottom:12px}
+.updates-heading{gap:9px;margin-bottom:16px}
+.updates-heading h1{flex:1}
+.updates-heading .check-all{width:36px;height:36px;padding:0;flex-shrink:0}
+.spinning{animation:update-spin .9s linear infinite}
+@keyframes update-spin{to{transform:rotate(360deg)}}
+.preview-row{font-size:12px;padding:5px 0 15px;margin:0;min-height:44px}
+.update-row{display:grid;grid-template-columns: minmax(0, .94fr) minmax(0, 1.34fr) 88px;align-items:center;gap:8px;min-height:54px;padding:9px 0;border-top:1px solid var(--line)}
+.update-row:last-of-type{border-bottom:1px solid var(--line)}
+.update-row h2{font-size:12px;font-weight:500;min-width:0;white-space:nowrap}
+.version-field{margin:0;min-width:0}
+.version-field .ui-select{color:transparent;position:relative;z-index:1;background:transparent;cursor:pointer;padding:0}
+.version-field .ui-select option{color:var(--text);background:var(--bg)}
+.version-value{position:absolute;inset:0 23px 0 9px;display:block;line-height:36px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.version-field>svg{right:7px;z-index:2}
+.update-row .row-action{width:100%;height:36px;min-height:36px;font-size:10px;padding:0 3px;white-space:nowrap}
+.update-notice{margin:12px 0;line-height:1.55}
+@media(max-width:380px){.update-row{grid-template-columns:minmax(0,.92fr) minmax(0,1.3fr) 78px;gap:6px}.update-row h2{font-size:10px}.version-value{font-size:10px}.update-row .row-action{font-size:9px}}
 </style>
