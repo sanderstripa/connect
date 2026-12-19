@@ -10,7 +10,7 @@ function request(action,data={}){if(closing)return Promise.reject(new Error('Bro
 if(m.event==='release-browser'){releaseToDesktop(current,m).catch(console.error);return;}
 if(m.event==='desktop-status'){snapshot.desktopRunning=m.desktopRunning;publish().catch(console.error);return;}
 if(['prepare-update','release-update','cancel-update'].includes(m.event)){queue=queue.catch(()=>{}).then(()=>handleAppUpdateEvent(current,m));return;}
-if(pending.get(m.id)?.action!=='version')Object.assign(snapshot,m);if(m.event==='stopped'){snapshot.connected=false;if(snapshot.busy)return;chrome.storage.session.get('desired').then(({desired})=>publish(desired?'Соединение прервано. Трафик заблокирован до переподключения.':''));return;}const p=pending.get(m.id);if(p){clearTimeout(p.timer);pending.delete(m.id);m.ok?p.resolve(m):p.reject(new Error(m.error||'Не удалось выполнить действие'));}});port.onDisconnect.addListener(()=>{if(port!==current)return;const detail=chrome.runtime.lastError?.message;if(port===current)port=null;for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error(detail||'Помощник недоступен. Установите Connect с компонентом Chrome.'));}pending.clear();snapshot.connected=false;snapshot.desktopRunning=false;chrome.storage.session.get('desired').then(({desired})=>publish(desired?'Связь с помощником потеряна.':''));});}return new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Сервер не ответил. Проверьте настройки.'));},110000);pending.set(id,{resolve,reject,timer,action});port.postMessage({id,action,extensionVersion:chrome.runtime.getManifest().version,...data});});}
+if(pending.get(m.id)?.action!=='version')Object.assign(snapshot,m);if(m.event==='stopped'){snapshot.connected=false;if(snapshot.busy)return;chrome.storage.session.get('desired').then(({desired})=>publish(desired?'Соединение прервано. Трафик заблокирован до переподключения.':''));return;}const p=pending.get(m.id);if(p){clearTimeout(p.timer);pending.delete(m.id);m.ok?p.resolve(m):p.reject(new Error(m.error||'Не удалось выполнить действие'));}});port.onDisconnect.addListener(()=>{if(port!==current)return;const detail=chrome.runtime.lastError?.message;if(port===current)port=null;for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error(detail||'Помощник недоступен. Установите Connect с компонентом Chrome.'));}pending.clear();snapshot.connected=false;snapshot.desktopRunning=false;chrome.storage.session.get('desired').then(({desired})=>publish(desired?'Связь с помощником потеряна.':''));});}return new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Сервер не ответил. Проверьте настройки.'));},action==='version'?3000:110000);pending.set(id,{resolve,reject,timer,action});port.postMessage({id,action,extensionVersion:chrome.runtime.getManifest().version,...data});});}
 async function setProxy(){const settings=await chrome.proxy.settings.get({incognito:false});if(!['controllable_by_this_extension','controlled_by_this_extension'].includes(settings.levelOfControl))throw new Error('Настройки прокси заняты другим расширением или политикой Chrome.');const {bypassDomains=[]}=await chrome.storage.local.get('bypassDomains');await chrome.proxy.settings.set({scope:'regular',value:{mode:'fixed_servers',rules:{singleProxy:{scheme:'socks5',host:'127.0.0.1',port:17991},bypassList:['localhost','127.0.0.1','[::1]',...bypassDomains.flatMap(d=>[d,'*.'+d])]}}});await chrome.privacy.network.webRTCIPHandlingPolicy.set({scope:'regular',value:'disable_non_proxied_udp'});}
 async function disconnect(){await chrome.storage.session.set({desired:false,desiredNodeId:''});await chrome.proxy.settings.clear({scope:'regular'});await chrome.privacy.network.webRTCIPHandlingPolicy.clear({scope:'regular'});await request('disconnect');snapshot.connected=false;}
 async function openPopup(popup='popup.html'){
@@ -205,7 +205,12 @@ async function checkPendingAppUpdate(){
     return;
    }
   }
- }catch(e){console.debug('Connect update host not ready:',e.message);}
+ }catch(e){
+  // A not-yet-released old native host or an incomplete startup must not
+  // leave the update worker waiting on a stale connection for 110 seconds.
+  if(chrome.runtime.getManifest().version===item.version)closeNativePort();
+  console.debug('Connect update host not ready:',e.message);
+ }
  finally{updatePolling=false;}
  scheduleAppUpdateCheck(2000);
 }
@@ -215,7 +220,7 @@ async function ensureUpdatePeer(){
  if(item&&Date.now()<item.deadline)return;
  // Keep an idle worker reachable for a coordinated update even if the
  // toolbar has not been used in this browser session.
- try{await request('version');}catch(e){/* Older native hosts have no version action. */}
+ try{await request('version');}catch(e){closeNativePort();/* Older native hosts have no version action. */}
 }
 void initialized.then(()=>checkPendingAppUpdate()).catch(console.error);
 async function endBrowserSession(){

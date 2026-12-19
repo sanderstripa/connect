@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesired=false,desktopRunning=false,failProxyClear=false,loadedVersion='1.5.3',initialHostVersion='1.5.3',pendingUpdate=null}={}){
+function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesired=false,desktopRunning=false,failProxyClear=false,loadedVersion='1.5.3',initialHostVersion='1.5.3',pendingUpdate=null,versionFailures=0}={}){
  const storage={initialized:!cold,desired:savedDesired},local={desired:true,preferences:{theme:'dark'}},changes=[],commands=[],requests=[],listeners={};
  let hostVersion=initialHostVersion,reloads=0;
  if(pendingUpdate)local.connectPendingAppUpdate=pendingUpdate;
@@ -14,6 +14,7 @@ function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesi
    setTimeout(()=>{
     if(p.closed)return;
     if(m.action==='update-ack')return;
+    if(m.action==='version'&&versionFailures>0){versionFailures--;return;}
     if(m.action==='handoff-ack'){if(!m.handoffError)connected=false;return;}
     if(m.action==='select')activeNodeId=m.nodeId;
     if(m.action==='disconnect')connected=false;
@@ -204,4 +205,15 @@ test('new worker confirms matching host and worker versions after reload',async(
  assert.equal(h.local.connectPendingAppUpdate,undefined);
  assert.equal(h.reloads,0);
  assert.equal(h.local.preferences.theme,'dark');
+});
+
+test('new worker retries an unresponsive native version handshake within the update deadline',async()=>{
+ const h=harness({loadedVersion:'1.5.4',initialHostVersion:'1.5.4',versionFailures:1,pendingUpdate:{version:'1.5.4',id:21,released:true,attempted:true,deadline:Date.now()+15000}});
+ await settle();
+ const prior=h.listeners.port;
+ const until=Date.now()+8000;
+ while(h.local.connectPendingAppUpdate&&Date.now()<until)await new Promise(r=>setTimeout(r,50));
+ assert.equal(prior.closed,true);
+ assert.equal(h.local.connectPendingAppUpdate,undefined);
+ assert.equal(h.commands.filter(action=>action==='version').length,2);
 });

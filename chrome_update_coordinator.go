@@ -72,7 +72,7 @@ func (l *chromeUpdateLease) WaitVerified(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("Chrome did not acknowledge running version %s: %w", l.version, ctx.Err())
+			return fmt.Errorf("Chrome did not acknowledge running version %s (last native host=%q, worker=%q, running=%t, peer error=%v): %w", l.version, state.HostVersion, state.ExtensionVersion, state.Running, err, ctx.Err())
 		case <-ticker.C:
 		}
 	}
