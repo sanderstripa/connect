@@ -564,20 +564,19 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <template v-else>
-        <div v-if="page !== 'settings'" class="page-heading">
-          <button class="icon-button" :aria-label="tr('Назад')" @click="page = page === 'updates' || page === 'logs' ? 'settings' : 'home'">
+        <div v-if="page !== 'settings' && page !== 'updates'" class="page-heading">
+          <button class="icon-button" :aria-label="tr('Назад')" @click="page = page === 'logs' ? 'settings' : 'home'">
             <ArrowLeft :size="18" />
           </button>
           <h1>
             {{
-              page === "updates" ? (language === "en" ? "UPDATES" : "ОБНОВЛЕНИЕ")
-                : page === "servers"
+              page === "servers"
                   ? tr("СОЕДИНЕНИЯ")
                   : tr("ЖУРНАЛ")
             }}
           </h1>
         </div>
-        <UpdatesPanel v-if="page === 'updates'" :language="language" :running="running" />
+        <UpdatesPanel v-if="page === 'updates'" :language="language" :running="running" @back="page = 'settings'" />
         <template v-if="page === 'settings' && draft">
           <section class="settings-section settings-appearance">
             <div class="appearance-heading"><h2><Palette :size="17" /> {{ tr("ВНЕШНИЙ ВИД") }} </h2>
