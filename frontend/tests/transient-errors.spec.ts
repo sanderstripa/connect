@@ -59,6 +59,7 @@ test('update catalog failures are dismissible and do not disable navigation', as
   await page.getByRole('button',{name:'Обновление',exact:true}).click();
   const alert=page.getByRole('alert');
   await expect(alert).toHaveText(/Catalog is unavailable/);
+  await expect(page.getByRole('heading',{name:'Не удалось проверить всё'})).toBeVisible();
   await page.getByRole('button',{name:'Назад',exact:true}).click();
   await expect(page.getByRole('button',{name:'Обновление',exact:true})).toBeVisible();
   await expect(alert).toHaveCount(0);
