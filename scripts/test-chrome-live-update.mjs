@@ -69,14 +69,33 @@ const worker=async version=>{
   }
   throw new Error('Chromium worker did not load '+version);
 };
+let management;
 const diagnostic=async()=>{
   try{
     const entries=(await command('Extensions.getExtensions')).extensions;
     const saved=await command('Extensions.getStorageItems',{id:extensionID,storageArea:'local',keys:['connectPendingAppUpdate','connectCIData']}).catch(e=>({error:e.message}));
-    console.log('Chrome diagnostic:',JSON.stringify({entries,saved,targets:(await targets()).map(t=>({type:t.type,url:t.url}))}));
+    const details=management?await evaluate(management,`new Promise((resolve,reject)=>{chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true},items=>{if(chrome.runtime.lastError)reject(chrome.runtime.lastError.message);else resolve(items.filter(x=>x.id==='gmhibjohmhkchkongeibochdfidjiiic').map(x=>({version:x.version,state:x.state,disableReasons:x.disableReasons,runtimeErrors:x.runtimeErrors,manifestErrors:x.manifestErrors})))})})`).catch(e=>({error:e.message})):null;
+    console.log('Chrome diagnostic:',JSON.stringify({entries,saved,details,targets:(await targets()).map(t=>({type:t.type,url:t.url}))}));
   }catch(e){console.log('Chrome diagnostic unavailable:',e.message);}
 };
 try{
+  // Explicitly open the real extensions management page in the disposable
+  // profile. The seeded preference can be reset by Chrome's secure prefs.
+  ({targetId:management}=await command('Target.createTarget',{url:'chrome://extensions/'}));
+  let developerMode=false;
+  for(let attempt=0;attempt<30&&!developerMode;attempt++){
+    try{
+      developerMode=await evaluate(management,`new Promise((resolve,reject)=>{
+        chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true},()=>{
+          if(chrome.runtime.lastError){reject(chrome.runtime.lastError.message);return;}
+          chrome.developerPrivate.getProfileConfiguration(info=>resolve(info.inDeveloperMode));
+        });
+      })`);
+    }catch(e){if(attempt===29)console.log('Developer mode error:',e.message);}
+    if(!developerMode)await sleep(250);
+  }
+  if(!developerMode)throw new Error('Chrome UI did not confirm developer mode');
+  console.log('Chrome UI confirmed developer mode');
   const {id}=await command('Extensions.loadUnpacked',{path:path.resolve(extension)},undefined,30000);
   if(id!==extensionID)throw new Error('Unexpected unpacked extension identity: '+id);
   const old=await worker(oldVersion);
