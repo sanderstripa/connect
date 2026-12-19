@@ -6,13 +6,14 @@ const items=ref<Record<string,Component>>({}), selected=ref<Record<string,string
 const previews=ref(localStorage.getItem('connect-update-preview')==='true');
 const catalogLifetime=60_000;
 const checkedAt:Record<string,number>={};
+const lastFullCheck=ref(0);
 </script>
 <script setup lang="ts">
 import { computed,onMounted,onUnmounted } from 'vue';
-import { ArrowLeft,ChevronDown,RefreshCw } from 'lucide-vue-next';
+import { ArrowLeft,ChevronDown,RefreshCw,Check,ArrowDownToLine,AlertCircle } from 'lucide-vue-next';
 import { useTransientError } from './composables/useTransientError';
 import { compareVersion,sameVersion,displayVersion } from './updateVersions';
-import { Call } from '@wailsio/runtime';
+import { Call,Browser } from '@wailsio/runtime';
 const {error:problem,show:showProblem,dismiss:dismissProblem,track}=useTransientError();
 const props=defineProps<{language:string;running:boolean}>();
 const emit=defineEmits<{back:[]}>();
@@ -68,7 +69,10 @@ async function checkStatus(id:string){
 async function checkAll(force=true){
   if(blocked.value)return;
   const pending=ids.filter(id=>force||Date.now()-(checkedAt[id]||0)>=catalogLifetime);
-  if(pending.length)await perform('all',()=>Promise.all(pending.map(checkStatus)));
+  if(pending.length)await perform('all',async()=>{
+    await Promise.all(pending.map(checkStatus));
+    if(ids.every(id=>checkedAt[id] && !items.value[id]?.error))lastFullCheck.value=Date.now();
+  });
 }
 function previewChanged(){
   localStorage.setItem('connect-update-preview',String(previews.value));
@@ -79,6 +83,36 @@ type AppProgress={phase:'available'|'downloading'|'installing'|'ready'|'restarti
 const progress=ref<AppProgress>({phase:'available',downloaded:0,total:0});
 const appPhase=computed(()=>progress.value.phase==='failed'?'available':progress.value.phase);
 const blocked=computed(()=>!!working.value||appPhase.value!=='available');
+const summaryState=computed(()=>{
+  if(working.value==='all')return 'checking';
+  if(ids.some(id=>items.value[id]?.error))return 'error';
+  if(!lastFullCheck.value||ids.some(id=>!items.value[id]))return 'unchecked';
+  if(ids.some(id=>items.value[id].releases?.some(r=>compareVersion(id,r.version,installed(id))===1)))return 'available';
+  if(ids.some(id=>!installed(id)||!items.value[id].releases?.length||items.value[id].releases.some(r=>compareVersion(id,r.version,installed(id))===undefined)))return 'unchecked';
+  return 'latest';
+});
+const summaryTitle=computed(()=>({
+  checking:text('Проверяем обновления…','Checking for updates…'),
+  error:text('Не удалось проверить всё','Could not check all updates'),
+  unchecked:text('Проверка обновлений','Check for updates'),
+  available:text('Доступны обновления','Updates available'),
+  latest:text('У вас последняя версия','You’re up to date')
+}[summaryState.value]));
+const checkTime=computed(()=>{
+  if(!lastFullCheck.value)return text('ещё не проверено','not checked yet');
+  const date=new Date(lastFullCheck.value), now=new Date();
+  const locale=props.language==='en'?'en-GB':'ru-RU';
+  const time=date.toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit'});
+  const day=date.toDateString()===now.toDateString()?text('сегодня','today'):date.toLocaleDateString(locale,{day:'2-digit',month:'2-digit',year:'numeric'});
+  return text('проверено','checked')+' '+day+' '+text('в','at')+' '+time;
+});
+function showReleaseNotes(){
+  const version=installed('app');
+  const tag=version.startsWith('v')?version:'v'+version;
+  const url=version&&/^v\d[\w.+-]*$/.test(tag)?'https://github.com/sanderstripa/connect/releases/tag/'+encodeURIComponent(tag):'https://github.com/sanderstripa/connect/releases';
+  void Browser.OpenURL(url);
+}
+
 let timer:ReturnType<typeof setInterval>|undefined,polling=false;
 async function pollAppProgress(){
   if(polling)return;polling=true;
@@ -137,8 +171,19 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
     <div class="page-heading updates-heading">
       <button class="icon-button" :aria-label="text('Назад','Back')" @click="emit('back')"><ArrowLeft :size="18"/></button>
       <h1>{{text('ОБНОВЛЕНИЯ','UPDATES')}}</h1>
-      <button class="primary check-all" :disabled="blocked" :title="text('Проверить все обновления','Check all updates')" :aria-label="text('Проверить все обновления','Check all updates')" :aria-busy="working==='all'" @click="checkAll()"><RefreshCw :size="19" :class="{spinning:working==='all'}"/></button>
     </div>
+    <section class="update-summary" :aria-label="text('Состояние обновлений','Update status')">
+      <div class="summary-icon" :class="summaryState" aria-hidden="true">
+        <Check v-if="summaryState==='latest'" :size="19" :stroke-width="2.6"/>
+        <ArrowDownToLine v-else-if="summaryState==='available'" :size="18"/>
+        <AlertCircle v-else-if="summaryState==='error'" :size="19"/>
+        <RefreshCw v-else :size="18" :class="{spinning:summaryState==='checking'}"/>
+      </div>
+      <h2 aria-live="polite">{{summaryTitle}}</h2>
+      <p class="summary-meta">Connect {{installed('app').replace(/^v/,'')||'…'}} · {{checkTime}}</p>
+      <button class="release-notes" @click="showReleaseNotes">{{text('Что нового','What’s new')}}</button>
+      <button class="primary check-all" :disabled="blocked" :aria-busy="working==='all'" @click="checkAll()">{{working==='all'?text('Проверка…','Checking…'):text('Проверить обновления','Check for updates')}}</button>
+    </section>
     <label class="toggle-row preview-row">{{text('Предварительные выпуски','Pre-release versions')}}<input type="checkbox" role="switch" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch"/></label>
     <article v-for="id in ids" :key="id" class="update-row" :aria-label="name(id)">
       <h2>{{name(id)}}</h2>
@@ -157,14 +202,25 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
   </section>
 </template>
 <style scoped>
-.updates-panel{padding-bottom:12px}
+.updates-panel{padding-bottom:0}
 .updates-heading{gap:9px;margin-bottom:16px}
 .updates-heading h1{flex:1}
-.updates-heading .check-all{width:36px;height:36px;padding:0;flex-shrink:0}
+.update-summary{border:1px solid var(--line);border-radius:12px;background:var(--hover);padding:17px 18px 15px;display:flex;flex-direction:column;align-items:center;text-align:center;margin-bottom:12px;gap:0}
+:global(:root[data-theme="dark"] .update-summary){background:#151619}
+.summary-icon{width:29px;height:29px;border-radius:50%;display:grid;place-items:center;background:var(--line);color:var(--text);margin-bottom:13px}
+.summary-icon.latest{background:#70cb97;color:#10271b}
+.summary-icon.error{color:var(--red)}
+.summary-icon.available{color:var(--text)}
+.update-summary h2{font-size:16px;font-weight:600;line-height:1.35;margin:0 0 7px}
+.summary-meta{font-size:10px;color:var(--muted);line-height:1.5;white-space:nowrap;margin:0}
+.release-notes{font-size:11px;text-decoration:underline;text-underline-offset:3px;color:var(--muted);margin:12px 0 15px;padding:0;line-height:1.4}
+.release-notes:hover{color:var(--text)}
+.update-summary .check-all{height:36px;width:100%;font-size:12px;font-weight:600}
+
 .spinning{animation:update-spin .9s linear infinite}
 @keyframes update-spin{to{transform:rotate(360deg)}}
 .preview-row{font-size:12px;padding:5px 0 15px;margin:0;min-height:44px}
-.update-row{display:grid;grid-template-columns: minmax(0, .94fr) minmax(0, 1.34fr) 88px;align-items:center;gap:8px;min-height:54px;padding:9px 0;border-top:1px solid var(--line)}
+.update-row{display:grid;grid-template-columns: minmax(0, .94fr) minmax(0, 1.34fr) 88px;align-items:center;gap:8px;min-height:50px;padding:7px 0;border-top:1px solid var(--line)}
 .update-row:last-of-type{border-bottom:1px solid var(--line)}
 .update-row h2{font-size:12px;font-weight:500;min-width:0;white-space:nowrap}
 .version-field{margin:0;min-width:0}
@@ -174,5 +230,5 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
 .version-field>svg{right:7px;z-index:2}
 .update-row .row-action{width:100%;height:36px;min-height:36px;font-size:10px;padding:0 3px;white-space:nowrap}
 .update-notice{margin:12px 0;line-height:1.55}
-@media(max-width:380px){.update-row{grid-template-columns:minmax(0,.92fr) minmax(0,1.3fr) 78px;gap:6px}.update-row h2{font-size:10px}.version-value{font-size:10px}.update-row .row-action{font-size:9px}}
+@media(max-width:380px){.summary-meta{font-size:9px}.update-summary h2{font-size:14px}.update-row{grid-template-columns:minmax(0,.92fr) minmax(0,1.3fr) 78px;gap:6px}.update-row h2{font-size:10px}.version-value{font-size:10px}.update-row .row-action{font-size:9px}}
 </style>
