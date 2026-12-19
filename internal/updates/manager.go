@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-const AppVersion = "1.5.2"
+var AppVersion = "1.5.3"
 
 var operations sync.Mutex
 
@@ -189,6 +189,25 @@ func (m *Manager) allowed(raw string) error {
 	return errors.New("untrusted update host")
 }
 func (m *Manager) get(ctx context.Context, raw string, limit int64) ([]byte, error) {
+	return m.getWithProgress(ctx, raw, limit, nil)
+}
+
+type progressReader struct {
+	reader io.Reader
+	read   int64
+	report func(int64)
+}
+
+func (r *progressReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	r.read += int64(n)
+	if n > 0 && r.report != nil {
+		r.report(r.read)
+	}
+	return n, err
+}
+
+func (m *Manager) getWithProgress(ctx context.Context, raw string, limit int64, report func(int64)) ([]byte, error) {
 	if e := m.allowed(raw); e != nil {
 		return nil, e
 	}
@@ -206,7 +225,7 @@ func (m *Manager) get(ctx context.Context, raw string, limit int64) ([]byte, err
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("update server HTTP %d", res.StatusCode)
 	}
-	b, e := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	b, e := io.ReadAll(&progressReader{reader: io.LimitReader(res.Body, limit+1), report: report})
 	if e != nil {
 		return nil, e
 	}

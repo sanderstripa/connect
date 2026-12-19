@@ -47,3 +47,19 @@ func TestNetworkHelperDesktopDelegatesOverRPC(t *testing.T) {
 		t.Fatal("exposed lifecycle method")
 	}
 }
+
+func TestResumeHelperTokenIsRestricted(t *testing.T) {
+	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	got, resume, err := resumeHelperToken([]string{"--resume-helper", valid})
+	if err != nil || !resume || got != valid {
+		t.Fatal(got, resume, err)
+	}
+	for _, args := range [][]string{{"--resume-helper"}, {"--resume-helper", "\\\\.\\pipe\\arbitrary"}, {"--resume-helper", "0123456789abcdef"}} {
+		if _, ok, err := resumeHelperToken(args); !ok || err == nil {
+			t.Fatalf("invalid token accepted: %v", args)
+		}
+	}
+	if _, resume, err := resumeHelperToken([]string{"--autostart"}); resume || err != nil {
+		t.Fatal(resume, err)
+	}
+}

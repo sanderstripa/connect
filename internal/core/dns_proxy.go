@@ -31,8 +31,13 @@ type dnsProxyServer struct {
 	udpConn net.PacketConn
 	tcpLn   net.Listener
 
-	stopCh chan struct{}
-	wg     sync.WaitGroup
+	stopCh        chan struct{}
+	ctx           context.Context
+	cancel        context.CancelFunc
+	stopOnce      sync.Once
+	connectionsMu sync.Mutex
+	connections   map[net.Conn]struct{}
+	wg            sync.WaitGroup
 
 	cacheMu sync.Mutex
 	cache   map[string]dnsCacheEntry
@@ -46,7 +51,9 @@ type dnsCacheEntry struct {
 }
 
 func newDNSProxyServer(cfg dnsProxyConfig) *dnsProxyServer {
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &dnsProxyServer{
+		ctx: ctx, cancel: cancel, connections: map[net.Conn]struct{}{},
 		cfg:    cfg,
 		stopCh: make(chan struct{}),
 		cache:  map[string]dnsCacheEntry{},
@@ -95,18 +102,28 @@ func (s *dnsProxyServer) Stop() {
 	if s == nil {
 		return
 	}
-	select {
-	case <-s.stopCh:
-		return
-	default:
+	s.stopOnce.Do(func() {
+		// Cancel upstream DNS requests and close accepted TCP clients before
+		// waiting. Otherwise an idle client alone holds disconnect for 10s.
+		s.cancel()
 		close(s.stopCh)
-	}
-	if s.tcpLn != nil {
-		_ = s.tcpLn.Close()
-	}
-	if s.udpConn != nil {
-		_ = s.udpConn.Close()
-	}
+		if s.tcpLn != nil {
+			_ = s.tcpLn.Close()
+		}
+		if s.udpConn != nil {
+			_ = s.udpConn.Close()
+		}
+		s.connectionsMu.Lock()
+		for c := range s.connections {
+			_ = c.Close()
+		}
+		s.connectionsMu.Unlock()
+		for _, c := range s.dohDirect {
+			if c != nil {
+				c.client.CloseIdleConnections()
+			}
+		}
+	})
 	s.wg.Wait()
 }
 
@@ -146,10 +163,23 @@ func (s *dnsProxyServer) serveTCP() {
 			}
 			continue
 		}
+		s.connectionsMu.Lock()
+		if s.ctx.Err() != nil {
+			s.connectionsMu.Unlock()
+			_ = c.Close()
+			return
+		}
+		s.connections[c] = struct{}{}
 		s.wg.Add(1)
+		s.connectionsMu.Unlock()
 		go func(conn net.Conn) {
 			defer s.wg.Done()
-			defer conn.Close()
+			defer func() {
+				_ = conn.Close()
+				s.connectionsMu.Lock()
+				delete(s.connections, conn)
+				s.connectionsMu.Unlock()
+			}()
 			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 			for {
 				req, err := readDNSOverTCP(conn)
@@ -192,7 +222,7 @@ func (s *dnsProxyServer) handleQuery(req []byte) []byte {
 		resp = s.forwardDirect(req)
 	} else {
 		resp = s.forwardMapDNS(req)
-		if len(resp) == 0 {
+		if len(resp) == 0 && s.ctx.Err() == nil {
 			resp = s.forwardDirect(req)
 		}
 	}
@@ -218,12 +248,12 @@ func (s *dnsProxyServer) shouldDirect(host string) bool {
 }
 
 func (s *dnsProxyServer) forwardMapDNS(req []byte) []byte {
-	resp, _ := dnsExchangeUDP(s.cfg.MapDNSAddr, req, 900*time.Millisecond)
+	resp, _ := dnsExchangeUDPContext(s.ctx, nil, s.cfg.MapDNSAddr, req, 900*time.Millisecond)
 	return resp
 }
 
 func (s *dnsProxyServer) forwardDirect(req []byte) []byte {
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(s.ctx, 1500*time.Millisecond)
 	defer cancel()
 	for _, c := range s.dohDirect {
 		if c == nil {
@@ -235,7 +265,10 @@ func (s *dnsProxyServer) forwardDirect(req []byte) []byte {
 		}
 	}
 	for _, server := range []string{"223.5.5.5:53", "119.29.29.29:53"} {
-		resp, _ := dnsExchangeUDPWithDial(s.cfg.DirectDial, server, req, 800*time.Millisecond)
+		if s.ctx.Err() != nil {
+			return nil
+		}
+		resp, _ := dnsExchangeUDPContext(s.ctx, s.cfg.DirectDial, server, req, 800*time.Millisecond)
 		if len(resp) > 0 && !dnsResponseLooksHijacked(resp) {
 			return resp
 		}
@@ -311,11 +344,14 @@ func dnsExchangeUDP(server string, req []byte, timeout time.Duration) ([]byte, e
 }
 
 func dnsExchangeUDPWithDial(dial func(ctx context.Context, network, addr string) (net.Conn, error), server string, req []byte, timeout time.Duration) ([]byte, error) {
+	return dnsExchangeUDPContext(context.Background(), dial, server, req, timeout)
+}
+func dnsExchangeUDPContext(parent context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), server string, req []byte, timeout time.Duration) ([]byte, error) {
 	server = strings.TrimSpace(server)
 	if server == "" {
 		return nil, errors.New("empty dns server")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
@@ -325,7 +361,11 @@ func dnsExchangeUDPWithDial(dial func(ctx context.Context, network, addr string)
 		return nil, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
 	if _, err := conn.Write(req); err != nil {
 		return nil, err
 	}

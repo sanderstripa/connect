@@ -18,6 +18,12 @@ type componentStamp struct {
 }
 
 func (b *Backend) updateManagerLocked() (*updates.Manager, error) {
+	return b.updateManagerForLocked("")
+}
+
+// Resolve only the requested component on the VPN hot path. Full catalog
+// operations retain their original complete baselines.
+func (b *Backend) updateManagerForLocked(only string) (*updates.Manager, error) {
 	root, e := os.UserConfigDir()
 	if e != nil {
 		return nil, e
@@ -32,6 +38,9 @@ func (b *Backend) updateManagerLocked() (*updates.Manager, error) {
 		_ = json.Unmarshal(data, &runtimeStamps)
 	}
 	for id, name := range map[string]string{"sudoku": "sudoku.exe", "xray": "xray.exe", "amneziawg": "awg-client.exe"} {
+		if only != "" && only != id {
+			continue
+		}
 		file := filepath.Join(dir, name)
 		if id == "sudoku" {
 			file = b.cfg.Core.SudokuBinary
@@ -55,24 +64,31 @@ func (b *Backend) updateManagerLocked() (*updates.Manager, error) {
 		}
 		base[id] = updates.Baseline{Version: version, Build: stamps[name].Build, Files: map[string]string{name: file}}
 	}
-	if ip, e := fileSHA256(base["geo"].Files["geoip.dat"]); e == nil {
-		if site, e := fileSHA256(base["geo"].Files["geosite.dat"]); e == nil {
-			geo := base["geo"]
-			geo.Version = "SHA256 " + ip[:8] + " / " + site[:8]
-			ipStamp, siteStamp := runtimeStamps["geoip.dat"], runtimeStamps["geosite.dat"]
-			if ipStamp.Version != "" && ipStamp.Version == siteStamp.Version &&
-				strings.EqualFold(ip, ipStamp.SHA256) && strings.EqualFold(site, siteStamp.SHA256) {
-				geo.Version = ipStamp.Version
+	if only == "" || only == "geo" {
+		if ip, e := fileSHA256(base["geo"].Files["geoip.dat"]); e == nil {
+			if site, e := fileSHA256(base["geo"].Files["geosite.dat"]); e == nil {
+				geo := base["geo"]
+				geo.Version = "SHA256 " + ip[:8] + " / " + site[:8]
+				ipStamp, siteStamp := runtimeStamps["geoip.dat"], runtimeStamps["geosite.dat"]
+				if ipStamp.Version != "" && ipStamp.Version == siteStamp.Version &&
+					strings.EqualFold(ip, ipStamp.SHA256) && strings.EqualFold(site, siteStamp.SHA256) {
+					geo.Version = ipStamp.Version
+				}
+				base["geo"] = geo
 			}
-			base["geo"] = geo
 		}
 	}
 	return updates.New(filepath.Join(root, "connect-components"), base), nil
 }
 func (b *Backend) GetUpdateStatus(id string, check, preview bool) (updates.Component, error) {
 	b.mu.Lock()
-	runtimeErr := b.ensureCoreBinariesLocked()
-	m, err := b.updateManagerLocked()
+	var runtimeErr error
+	if id != "app" {
+		runtimeErr = b.ensureCoreBinariesLocked()
+	}
+	// The version shown on window startup depends only on the app.
+	// Avoid taking the VPN operation mutex for unrelated component hashes.
+	m, err := b.updateManagerForLocked(id)
 	b.mu.Unlock()
 	if err != nil {
 		return updates.Component{}, err
@@ -110,7 +126,7 @@ func (b *Backend) RollbackComponent(id string) (updates.Result, error) {
 	return m.Rollback(id)
 }
 func (b *Backend) resolveComponentLocked(id, name, fallback string) (string, error) {
-	m, e := b.updateManagerLocked()
+	m, e := b.updateManagerForLocked(id)
 	if e != nil {
 		return "", e
 	}

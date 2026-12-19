@@ -8,12 +8,8 @@ import (
 	"time"
 
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/core"
+	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates"
 )
-
-type vpnPeerState struct {
-	Running bool   `json:"running"`
-	Error   string `json:"error,omitempty"`
-}
 
 var errBrowserVPNActive = errors.New("CONNECT_BROWSER_VPN_ACTIVE")
 var errDesktopVPNActive = errors.New("CONNECT_DESKTOP_VPN_ACTIVE")
@@ -39,6 +35,9 @@ func (a *App) startDesktopVPN(req core.StartRequest, confirmed bool) error {
 		return err
 	}
 	defer release()
+	if a.appUpdate.Status().Phase == "restarting" {
+		return errors.New("Application update is restarting")
+	}
 	browser, err := a.BrowserVPNActive()
 	if err != nil {
 		return err
@@ -76,7 +75,7 @@ func (a *App) serveDesktopVPN() (io.Closer, error) {
 	return serveVPNPeer("desktop", func(command string) (vpnPeerState, error) {
 		state := a.backend.GetState()
 		if command == "status" {
-			return vpnPeerState{Running: state.Running || state.TunRunning}, nil
+			return vpnPeerState{Running: state.Running || state.TunRunning, HostVersion: updates.AppVersion}, nil
 		}
 		mu.Lock()
 		defer mu.Unlock()

@@ -517,7 +517,15 @@ func (b *Backend) tick() {
 	b.state.CoreRunning = b.coreProc.IsRunning() && !b.coreSwitching
 	b.state.TunRunning = b.tunRunningLocked()
 	b.state.ReverseRunning = b.revProc.IsRunning()
-	b.state.Running = b.state.CoreRunning && !b.startChecking
+	// Process liveness alone does not establish traffic readiness. Only the
+	// successful start/switch path can set Running. The monitor may revoke
+	// it when the dataplane disappears, but cannot promote a failed start.
+	if !b.startChecking && !b.coreSwitching {
+		b.state.Running = b.state.Running && b.state.CoreRunning
+		if runtime.GOOS == "windows" && !b.browserOnly {
+			b.state.Running = b.state.Running && b.state.TunRunning && b.routeState != nil && b.state.RouteSetupError == ""
+		}
+	}
 	if b.routeState != nil && !b.state.TunRunning && !b.tunRecovering {
 		b.tunRecovering = true
 		needTunRecover = true

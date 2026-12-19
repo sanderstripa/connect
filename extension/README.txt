@@ -6,7 +6,7 @@ CONNECT FOR CHROME
 4. Pin Connect to the toolbar. Click Add in the popup and paste your link or configuration.
 5. Use the switch beside a saved connection. Selecting another turns the previous one off.
 
-After updating, reload Connect once at chrome://extensions. Existing profiles are preserved.
+Future coordinated updates in Connect reload the installed extension automatically. Existing profiles are preserved. When migrating from 1.5.2 or earlier, use the normal distribution path once.
 
 The desktop window does not need to be running. Chrome starts its own local
 helper. Profiles are separate: %APPDATA%\connect-chrome\config.json. If the other Connect client is already connected, Connect asks before transferring the connection.

@@ -2,22 +2,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesired=false,desktopRunning=false,failProxyClear=false}={}){
+function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesired=false,desktopRunning=false,failProxyClear=false,loadedVersion='1.5.3',initialHostVersion='1.5.3',pendingUpdate=null,versionFailures=0}={}){
  const storage={initialized:!cold,desired:savedDesired},local={desired:true,preferences:{theme:'dark'}},changes=[],commands=[],requests=[],listeners={};
+ let hostVersion=initialHostVersion,reloads=0;
+ if(pendingUpdate)local.connectPendingAppUpdate=pendingUpdate;
  let connected=false,activeNodeId='one',nodes=[{id:'one',name:'Xray',protocol:'xray'},{id:'two',name:'Sudoku',protocol:'sudoku'}];
  const windows=[{id:1,type:'normal'}];
- const chrome={windows:{async getAll(){return [...windows]},onRemoved:{addListener(fn){listeners.removed=fn}},onCreated:{addListener(fn){listeners.created=fn}}},runtime:{id:'connect-test',lastError:null,connectNative(){
+ const chrome={windows:{async getAll(){return [...windows]},onRemoved:{addListener(fn){listeners.removed=fn}},onCreated:{addListener(fn){listeners.created=fn}}},runtime:{id:'connect-test',lastError:null,getManifest(){return {version:loadedVersion}},async sendNativeMessage(_host,m){requests.push(m);return {ok:true,hostVersion,extensionVersion:m.extensionVersion}},reload(){reloads++},connectNative(){
   const p={disconnect(){p.closed=true;connected=false;p.drop?.()},onMessage:{addListener(fn){p.receive=fn}},onDisconnect:{addListener(fn){p.drop=fn}},postMessage(m){
    commands.push(m.action);requests.push(m);
    setTimeout(()=>{
     if(p.closed)return;
+    if(m.action==='update-ack')return;
+    if(m.action==='version'&&versionFailures>0){versionFailures--;return;}
     if(m.action==='handoff-ack'){if(!m.handoffError)connected=false;return;}
     if(m.action==='select')activeNodeId=m.nodeId;
     if(m.action==='disconnect')connected=false;
     if(m.action==='delete'){nodes=nodes.filter(n=>n.id!==m.nodeId);if(activeNodeId===m.nodeId)activeNodeId=nodes[0]?.id||'';}
     const failed=m.action==='connect'&&(failedConnect||activeNodeId===failedNode);
     if(m.action==='connect'){connected=!failed;if(connected&&m.confirmed)desktopRunning=false;}
-    p.receive({id:m.id,ok:!failed,error:failed?'offline':'',connected,activeNodeId,port:17991,nodes,desktopRunning});
+    p.receive({id:m.id,hostVersion,extensionVersion:m.extensionVersion,ok:!failed,error:failed?'offline':'',connected,activeNodeId,port:17991,nodes,desktopRunning});
    },delay);
   }};listeners.port=p;return p;
  },onMessage:{addListener(fn){listeners.message=fn}},onInstalled:{addListener(){}},onStartup:{addListener(fn){listeners.startup=fn}}},
@@ -26,7 +30,7 @@ function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesi
  privacy:{network:{webRTCIPHandlingPolicy:{async set(v){changes.push(['webrtc',v])},async clear(v){changes.push(['rtcClear',v])}}}},
  alarms:{onAlarm:{addListener(fn){listeners.alarm=fn}},create(){}}};
  vm.runInContext(fs.readFileSync(new URL('../extension/background.js',import.meta.url),'utf8'),vm.createContext({chrome,setTimeout,clearTimeout,console,URL}));
- return {storage,local,windows,changes,commands,requests,listeners,send:m=>new Promise(resolve=>listeners.message(typeof m==='string'?{action:m}:m,{id:chrome.runtime.id},resolve))};
+ return {storage,local,windows,changes,commands,requests,listeners,get reloads(){return reloads},setHostVersion(v){hostVersion=v},send:m=>new Promise(resolve=>listeners.message(typeof m==='string'?{action:m}:m,{id:chrome.runtime.id},resolve))};
 }
 
 test('connect scopes proxy to Chrome and disconnect releases both settings',async()=>{
@@ -149,4 +153,67 @@ test('failed browser proxy release leaves Chrome fail-closed and reports the err
  assert.equal(h.storage.view.error,'clear failed');
  assert.equal(h.requests.at(-1).handoffId,43);
  assert.equal(h.requests.at(-1).handoffError,'clear failed');
+});
+
+test('native messages carry the running extension version, not a file version',async()=>{
+ const h=harness();
+ await h.send('status');
+ assert.equal(h.requests[0].extensionVersion,'1.5.3');
+});
+
+test('explicit application restart stops active Chrome VPN before acknowledging',async()=>{
+ const h=harness();
+ await h.send('connect');
+ h.listeners.port.receive({event:'prepare-update',updateId:20,updateVersion:'1.5.4'});
+ await settle();
+ const ack=h.requests.find(m=>m.action==='update-ack');
+ assert.equal(ack.updateError,'');
+ assert.equal(h.storage.desired,false);
+ assert.equal(h.changes.filter(c=>c[0]==='clear').length,1);
+ assert.equal(h.reloads,0);
+ assert.equal(h.local.connectPendingAppUpdate.released,false);
+});
+
+test('idle update closes native port and reloads only when the expected host is installed',async()=>{
+ const h=harness();
+ await h.send('status');
+ const prior=h.listeners.port;
+ prior.receive({event:'prepare-update',updateId:21,updateVersion:'1.5.4'});
+ await settle();
+ const ack=h.requests.find(m=>m.action==='update-ack');
+ assert.equal(ack.updateError,'');
+ assert.equal(prior.closed,undefined);
+ assert.equal(h.local.connectPendingAppUpdate.released,false);
+ prior.receive({event:'release-update',updateId:21,updateVersion:'1.5.4'});
+ await settle();
+ assert.equal(prior.closed,true);
+ assert.equal(h.local.connectPendingAppUpdate.released,true);
+ await new Promise(r=>setTimeout(r,1100));
+ assert.equal(h.reloads,0,'old host does not count as installed update');
+ h.setHostVersion('1.5.4');
+ h.listeners.alarm();
+ await settle();
+ assert.equal(h.reloads,1);
+ assert.equal(h.local.preferences.theme,'dark');
+ assert.equal(h.local.connectPendingAppUpdate.attempted,true);
+});
+
+test('new worker confirms matching host and worker versions after reload',async()=>{
+ const h=harness({loadedVersion:'1.5.4',initialHostVersion:'1.5.4',pendingUpdate:{version:'1.5.4',id:21,released:true,attempted:true,deadline:Date.now()+10000}});
+ await settle();
+ assert.equal(h.requests.find(m=>m.action==='version').extensionVersion,'1.5.4');
+ assert.equal(h.local.connectPendingAppUpdate,undefined);
+ assert.equal(h.reloads,0);
+ assert.equal(h.local.preferences.theme,'dark');
+});
+
+test('new worker retries an unresponsive native version handshake within the update deadline',async()=>{
+ const h=harness({loadedVersion:'1.5.4',initialHostVersion:'1.5.4',versionFailures:1,pendingUpdate:{version:'1.5.4',id:21,released:true,attempted:true,deadline:Date.now()+15000}});
+ await settle();
+ const prior=h.listeners.port;
+ const until=Date.now()+8000;
+ while(h.local.connectPendingAppUpdate&&Date.now()<until)await new Promise(r=>setTimeout(r,50));
+ assert.equal(prior.closed,true);
+ assert.equal(h.local.connectPendingAppUpdate,undefined);
+ assert.equal(h.commands.filter(action=>action==='version').length,2);
 });

@@ -185,7 +185,13 @@ func TestMonitorKeepsStartupPendingUntilValidation(t *testing.T) {
 	}
 	b.startChecking = false
 	b.tick()
+	if b.state.Running {
+		t.Fatal("monitor promoted an unvalidated core after failed startup")
+	}
+	b.browserOnly = true
+	b.state.Running = true // Actual traffic validation has completed.
+	b.tick()
 	if !b.state.Running {
-		t.Fatal("monitor did not expose validated running core")
+		t.Fatal("monitor did not preserve validated running core")
 	}
 }

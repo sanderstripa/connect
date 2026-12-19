@@ -21,6 +21,12 @@ import (
 func needsNetworkHelper() bool { return !windows.GetCurrentProcessToken().IsElevated() }
 
 func startNetworkHelper() (*networkClient, error) {
+	if token, resume, err := resumeHelperToken(os.Args[1:]); resume {
+		if err != nil {
+			return nil, err
+		}
+		return connectNetworkHelper(token)
+	}
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
@@ -37,6 +43,10 @@ func startNetworkHelper() (*networkClient, error) {
 	if err := windows.ShellExecute(0, verb, file, args, nil, windows.SW_HIDE); err != nil {
 		return nil, fmt.Errorf("разрешение на запуск сетевой службы: %w", err)
 	}
+	return connectNetworkHelper(token)
+}
+func connectNetworkHelper(token string) (*networkClient, error) {
+	pipe := `\\.\pipe\connect-network-` + token
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	for {

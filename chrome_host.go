@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/core"
+	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates"
 	"io"
 	"net"
 	"os"
@@ -18,15 +19,18 @@ import (
 const chromeOrigin = "chrome-extension://gmhibjohmhkchkongeibochdfidjiiic/"
 
 type chromeRequest struct {
-	ID           int    `json:"id"`
-	Action       string `json:"action"`
-	ProbeURL     string `json:"probeURL"`
-	Link         string `json:"link"`
-	Name         string `json:"name"`
-	NodeID       string `json:"nodeId"`
-	Confirmed    bool   `json:"confirmed"`
-	HandoffID    int    `json:"handoffId"`
-	HandoffError string `json:"handoffError"`
+	ID               int    `json:"id"`
+	Action           string `json:"action"`
+	ProbeURL         string `json:"probeURL"`
+	Link             string `json:"link"`
+	Name             string `json:"name"`
+	NodeID           string `json:"nodeId"`
+	Confirmed        bool   `json:"confirmed"`
+	HandoffID        int    `json:"handoffId"`
+	HandoffError     string `json:"handoffError"`
+	ExtensionVersion string `json:"extensionVersion"`
+	UpdateID         int    `json:"updateId"`
+	UpdateError      string `json:"updateError"`
 }
 type chromeNode struct {
 	ID       string `json:"id"`
@@ -35,16 +39,20 @@ type chromeNode struct {
 	Address  string `json:"address"`
 }
 type chromeResponse struct {
-	ID             int          `json:"id"`
-	OK             bool         `json:"ok"`
-	Error          string       `json:"error,omitempty"`
-	Connected      bool         `json:"connected"`
-	ActiveNodeID   string       `json:"activeNodeId"`
-	Nodes          []chromeNode `json:"nodes"`
-	Port           int          `json:"port"`
-	Event          string       `json:"event,omitempty"`
-	DesktopRunning bool         `json:"desktopRunning"`
-	HandoffID      int          `json:"handoffId,omitempty"`
+	ID               int          `json:"id"`
+	OK               bool         `json:"ok"`
+	Error            string       `json:"error,omitempty"`
+	Connected        bool         `json:"connected"`
+	ActiveNodeID     string       `json:"activeNodeId"`
+	Nodes            []chromeNode `json:"nodes"`
+	Port             int          `json:"port"`
+	Event            string       `json:"event,omitempty"`
+	DesktopRunning   bool         `json:"desktopRunning"`
+	HandoffID        int          `json:"handoffId,omitempty"`
+	HostVersion      string       `json:"hostVersion"`
+	ExtensionVersion string       `json:"extensionVersion,omitempty"`
+	UpdateID         int          `json:"updateId,omitempty"`
+	UpdateVersion    string       `json:"updateVersion,omitempty"`
 }
 
 func readNativeMessage(r io.Reader, target any) error {
@@ -83,13 +91,26 @@ func browserSnapshot(b *core.Backend) chromeResponse {
 		}
 		nodes = append(nodes, chromeNode{n.ID, n.Name, p, n.ServerAddress})
 	}
-	return chromeResponse{OK: true, Connected: state.Running && state.CoreRunning, ActiveNodeID: cfg.ActiveNodeID, Nodes: nodes, Port: 17991}
+	return chromeResponse{OK: true, Connected: state.Running && state.CoreRunning, ActiveNodeID: cfg.ActiveNodeID, Nodes: nodes, Port: 17991, HostVersion: updates.AppVersion}
 }
 func runChromeHost() bool {
 	if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "chrome-extension://") {
 		return false
 	}
 	if os.Args[1] != chromeOrigin {
+		return true
+	}
+	// One-shot updater probes only need the compiled version. Do not start
+	// a backend, register a peer, or acquire the browser-session lock for
+	// these requests; Chrome closes the process after the response.
+	var first chromeRequest
+	if err := readNativeMessage(os.Stdin, &first); err != nil {
+		return true
+	}
+	if first.Action == "probe-version" {
+		if validExtensionVersion(first.ExtensionVersion) {
+			_ = writeNativeMessage(os.Stdout, chromeResponse{ID: first.ID, OK: true, HostVersion: updates.AppVersion, ExtensionVersion: first.ExtensionVersion})
+		}
 		return true
 	}
 	unlock, e := lockChromeHelper()
@@ -120,11 +141,93 @@ func runChromeHost() bool {
 	var ackMu sync.Mutex
 	var handoffID int
 	var ack chan error
+	var versionMu sync.Mutex
+	var loadedExtensionVersion string
+	var updateMu sync.Mutex
+	var updateID int
+	var updateVersion string
+	var updateAck chan error
+	var updatePrepared bool
+	var updateDeadline time.Time
 	listener, e := serveVPNPeer("browser", func(command string) (vpnPeerState, error) {
 		state := browserSnapshot(b)
+		if strings.HasPrefix(command, "prepare-update:") {
+			version := strings.TrimPrefix(command, "prepare-update:")
+			if !validExtensionVersion(version) {
+				return vpnPeerState{}, errors.New("invalid browser update version")
+			}
+			versionMu.Lock()
+			loaded := loadedExtensionVersion
+			versionMu.Unlock()
+			if loaded == "" {
+				return vpnPeerState{}, errors.New("running Chrome extension does not support coordinated updating")
+			}
+			updateMu.Lock()
+			if updatePrepared && time.Now().After(updateDeadline) {
+				updatePrepared = false
+			}
+			if updateAck != nil || updatePrepared {
+				updateMu.Unlock()
+				return vpnPeerState{}, errors.New("Chrome update already pending")
+			}
+			updateID++
+			id := updateID
+			reply := make(chan error, 1)
+			updateAck = reply
+			updateVersion = version
+			updateDeadline = time.Now().Add(2 * time.Minute)
+			updateMu.Unlock()
+			var result error
+			send(chromeResponse{Event: "prepare-update", UpdateID: id, UpdateVersion: version, HostVersion: updates.AppVersion})
+			select {
+			case result = <-reply:
+			case <-time.After(5 * time.Second):
+				result = errors.New("Chrome did not acknowledge update preparation")
+			case <-done:
+				result = errors.New("Chrome closed during update preparation")
+			}
+			updateMu.Lock()
+			updateAck = nil
+			running := browserSnapshot(b).Connected
+			if result == nil && running {
+				result = errors.New("browser VPN did not stop for application restart")
+			}
+			updatePrepared = result == nil
+			updateMu.Unlock()
+			return vpnPeerState{Running: running, HostVersion: updates.AppVersion, ExtensionVersion: loaded}, result
+		}
+		if strings.HasPrefix(command, "release-update:") {
+			version := strings.TrimPrefix(command, "release-update:")
+			updateMu.Lock()
+			if !updatePrepared || updateVersion != version || state.Connected || time.Now().After(updateDeadline) {
+				updateMu.Unlock()
+				return vpnPeerState{}, errors.New("Chrome update was not prepared")
+			}
+			id := updateID
+			updatePrepared = false
+			updateMu.Unlock()
+			send(chromeResponse{Event: "release-update", UpdateID: id, UpdateVersion: version, HostVersion: updates.AppVersion})
+			return vpnPeerState{}, nil
+		}
+		if strings.HasPrefix(command, "cancel-update:") {
+			version := strings.TrimPrefix(command, "cancel-update:")
+			updateMu.Lock()
+			if !updatePrepared || updateAck != nil || updateVersion != version {
+				updateMu.Unlock()
+				return vpnPeerState{}, errors.New("Chrome update was not prepared")
+			}
+			id := updateID
+			updatePrepared = false
+			updateMu.Unlock()
+			send(chromeResponse{Event: "cancel-update", UpdateID: id, UpdateVersion: version, HostVersion: updates.AppVersion})
+			return vpnPeerState{}, nil
+		}
 		switch command {
 		case "status":
-			return vpnPeerState{Running: state.Connected}, nil
+			versionMu.Lock()
+			loaded := loadedExtensionVersion
+			versionMu.Unlock()
+			return vpnPeerState{Running: state.Connected, HostVersion: updates.AppVersion, ExtensionVersion: loaded}, nil
 		case "release":
 			desktop, err := contactVPNPeer("desktop", "status", 2*time.Second)
 			if err != nil || !desktop.Running {
@@ -198,10 +301,44 @@ func runChromeHost() bool {
 			}
 		}
 	}()
-	for {
+	for initial := true; ; initial = false {
 		var req chromeRequest
-		if e := readNativeMessage(os.Stdin, &req); e != nil {
+		if initial {
+			req = first
+		} else if e := readNativeMessage(os.Stdin, &req); e != nil {
 			return true
+		}
+		if req.ExtensionVersion != "" {
+			if !validExtensionVersion(req.ExtensionVersion) {
+				send(chromeResponse{ID: req.ID, Error: "invalid extension version", HostVersion: updates.AppVersion})
+				continue
+			}
+			versionMu.Lock()
+			loadedExtensionVersion = req.ExtensionVersion
+			versionMu.Unlock()
+		}
+		if req.Action == "version" {
+			if req.ExtensionVersion == "" {
+				send(chromeResponse{ID: req.ID, Error: "missing extension version", HostVersion: updates.AppVersion})
+				continue
+			}
+			send(chromeResponse{ID: req.ID, OK: true, HostVersion: updates.AppVersion, ExtensionVersion: req.ExtensionVersion})
+			continue
+		}
+		if req.Action == "update-ack" {
+			updateMu.Lock()
+			if req.UpdateID == updateID && updateAck != nil {
+				var err error
+				if req.UpdateError != "" {
+					err = errors.New(req.UpdateError)
+				}
+				select {
+				case updateAck <- err:
+				default:
+				}
+			}
+			updateMu.Unlock()
+			continue
 		}
 		if req.Action == "handoff-ack" {
 			ackMu.Lock()
@@ -241,6 +378,9 @@ func runChromeHost() bool {
 		}
 		response := browserSnapshot(b)
 		response.ID = req.ID
+		versionMu.Lock()
+		response.ExtensionVersion = loadedExtensionVersion
+		versionMu.Unlock()
 		desktop, statusErr := contactVPNPeer("desktop", "status", time.Second)
 		response.DesktopRunning = desktop.Running
 		if req.Action == "status" && err == nil {

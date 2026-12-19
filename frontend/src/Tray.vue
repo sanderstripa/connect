@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue';
+import { onMounted, onBeforeUnmount, ref, computed } from 'vue';
 import { Events, Window } from '@wailsio/runtime';
 import { ChevronRight, ArrowLeft, X } from 'lucide-vue-next';
 import { backendApi as api } from './api';
+import { useTransientError } from './composables/useTransientError';
 import type { AppConfig, RuntimeState } from './types';
 const config = ref<AppConfig>(), state = ref<RuntimeState>();
-const profiles = ref(false), busy = ref(false), error = ref('');
+const profiles = ref(false), busy = ref(false);
+const healthy = computed(() => !!state.value?.running && !!state.value?.coreRunning && (!config.value?.tun?.enabled || !!state.value?.tunRunning) && !state.value?.routeSetupError);
+const { error, show: showError, dismiss: dismissError, track: trackError } = useTransientError();
 const panel = ref<HTMLElement>();
 let observer: ResizeObserver;
 let lastHeight = 0;
@@ -19,16 +22,16 @@ function theme() {
 async function refresh() {
   if (polling) return;
   polling = true;
-  try { [config.value, state.value] = await Promise.all([api.getConfig(), api.getState()]); theme(); }
-  catch (e) { error.value = String(e); }
+  try { [config.value, state.value] = await Promise.all([api.getConfig(), api.getState()]); theme(); trackError('poll', ''); }
+  catch (e) { trackError('poll', String(e)); }
   finally { polling = false; }
 }
 async function action(fn: () => Promise<unknown>) {
-  busy.value = true; error.value = '';
+  busy.value = true; dismissError();
   try { await fn(); await refresh(); }
   catch(e) {
     if (String(e).includes('CONNECT_BROWSER_VPN_ACTIVE')) open('browser-handoff');
-    else error.value = String(e);
+    else showError(String(e));
   }
   finally { busy.value = false; }
 }
@@ -48,7 +51,7 @@ onBeforeUnmount(() => { observer?.disconnect(); clearInterval(timer); media.remo
 
 <template>
   <div ref="panel" class="tray-panel">
-    <div class="tray-status"><span>{{ state?.running ? 'Состояние: подключено' : 'Состояние: отключено' }}</span><button aria-label="Закрыть меню" @click="Window.Hide()"><X :size="13"/></button></div>
+    <div class="tray-status"><span>{{ healthy ? 'Состояние: подключено' : state?.running ? 'Проверка соединения' : 'Состояние: отключено' }}</span><button aria-label="Закрыть меню" @click="Window.Hide()"><X :size="13"/></button></div>
     <template v-if="!profiles">
       <button class="tray-connect" :disabled="busy" @click="toggleConnection">{{ busy ? 'Подождите…' : state?.running ? 'Отключить' : 'Подключить' }}</button>
       <hr>

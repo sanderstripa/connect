@@ -1,0 +1,188 @@
+//go:build windows
+
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// captureUpdateUIToken must run while the old UI is still alive. The caller
+// supplies the already-verified installed application path, never a path
+// taken directly from a frontend request.
+func captureUpdateUIToken(pid uint32, installedExe string) (windows.Token, error) {
+	if pid == 0 || !filepath.IsAbs(installedExe) || !strings.EqualFold(filepath.Base(installedExe), "Connect.exe") {
+		return 0, errors.New("invalid update UI process")
+	}
+	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(proc)
+	image := make([]uint16, 32768)
+	size := uint32(len(image))
+	if err = windows.QueryFullProcessImageName(proc, 0, &image[0], &size); err != nil {
+		return 0, err
+	}
+	if !strings.EqualFold(filepath.Clean(windows.UTF16ToString(image[:size])), filepath.Clean(installedExe)) {
+		return 0, errors.New("restart UI process is not the installed application")
+	}
+	var token windows.Token
+	if err = windows.OpenProcessToken(proc, windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE|windows.TOKEN_ASSIGN_PRIMARY, &token); err != nil {
+		return 0, err
+	}
+	defer token.Close()
+	actual, err := token.GetTokenUser()
+	if err != nil {
+		return 0, err
+	}
+	self, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return 0, err
+	}
+	if !actual.User.Sid.Equals(self.User.Sid) {
+		return 0, errors.New("restart UI belongs to a different account")
+	}
+	var primary windows.Token
+	if err = windows.DuplicateTokenEx(token, windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE|windows.TOKEN_ASSIGN_PRIMARY, nil, windows.SecurityImpersonation, windows.TokenPrimary, &primary); err != nil {
+		return 0, err
+	}
+	return primary, nil
+}
+
+// launchUpdatedApplication preserves the old UI's privilege level. When
+// the old UI was not elevated, launch it suspended with the original user
+// token, start the new elevated helper using the updater's existing
+// privileges, then resume the UI. No visible installer or second UAC prompt.
+// The calling updater must have already verified/replaced the executable
+// and must rollback if this launch fails.
+func launchUpdatedApplication(executable string, uiToken windows.Token, expectedVersion string) error {
+	return launchUpdatedApplicationWithHelper(executable, executable, uiToken, expectedVersion)
+}
+func launchUpdatedApplicationWithHelper(executable, helperExecutable string, uiToken windows.Token, expectedVersion string) error {
+	if err := protectedAppPath(helperExecutable); err != nil {
+		// A verified, protected staged copy (not a user-controlled installed
+		// executable) may be used for the elevated network helper.
+		if err = verifyProtectedUpdateRoot(filepath.Dir(helperExecutable)); err != nil {
+			if err = verifyProtectedUpdateRoot(filepath.Dir(filepath.Dir(helperExecutable))); err != nil {
+				return err
+			}
+		}
+	}
+
+	if !validExtensionVersion(expectedVersion) || !windows.GetCurrentProcessToken().IsElevated() || uiToken == 0 || !filepath.IsAbs(executable) || !strings.EqualFold(filepath.Base(executable), "Connect.exe") {
+		return errors.New("invalid privileged application restart")
+	}
+	if uiToken.IsElevated() {
+		if err := protectedAppPath(executable); err != nil {
+			return err
+		}
+		cmd := exec.Command(executable)
+		cmd.Dir = filepath.Dir(executable)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		defer cmd.Process.Release()
+		process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
+		if err != nil {
+			_ = cmd.Process.Kill()
+			return err
+		}
+		defer windows.CloseHandle(process)
+		if err = waitUpdatedDesktop(process, expectedVersion); err != nil {
+			_ = cmd.Process.Kill()
+			_, _ = windows.WaitForSingleObject(process, 10000)
+			return err
+		}
+		return nil
+	}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return err
+	}
+	token := hex.EncodeToString(secret)
+	app, err := windows.UTF16PtrFromString(executable)
+	if err != nil {
+		return err
+	}
+	command, err := windows.UTF16FromString(windows.ComposeCommandLine([]string{executable, "--resume-helper", token}))
+	if err != nil {
+		return err
+	}
+	dir, err := windows.UTF16PtrFromString(filepath.Dir(executable))
+	if err != nil {
+		return err
+	}
+	desktop, _ := windows.UTF16PtrFromString(`winsta0\default`)
+	var env *uint16
+	if err = windows.CreateEnvironmentBlock(&env, uiToken, false); err != nil {
+		return err
+	}
+	defer windows.DestroyEnvironmentBlock(env)
+	startup := windows.StartupInfo{Cb: uint32(unsafe.Sizeof(windows.StartupInfo{})), Desktop: desktop}
+	var process windows.ProcessInformation
+	create := windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateProcessWithTokenW")
+	if err = create.Find(); err != nil {
+		return err
+	}
+	result, _, callErr := create.Call(uintptr(uiToken), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&command[0])),
+		uintptr(windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT), uintptr(unsafe.Pointer(env)), uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(&startup)), uintptr(unsafe.Pointer(&process)))
+	if result == 0 {
+		return fmt.Errorf("restart user interface with original token: %w", callErr)
+	}
+	defer windows.CloseHandle(process.Process)
+	defer windows.CloseHandle(process.Thread)
+	success := false
+	defer func() {
+		if !success {
+			_ = windows.TerminateProcess(process.Process, 1)
+		}
+	}()
+	pipe := `\\.\pipe\connect-network-` + token
+	helper := exec.Command(helperExecutable, "--network-helper", pipe, token, fmt.Sprint(process.ProcessId))
+	helper.Dir = filepath.Dir(helperExecutable)
+	// The helper inherits the updater's elevated token; the UI retains its
+	// original medium-integrity token and attaches to this exact private pipe.
+	helper.Env = os.Environ()
+	if err = helper.Start(); err != nil {
+		return err
+	}
+	defer helper.Process.Release()
+	if _, err = windows.ResumeThread(process.Thread); err != nil {
+		return err
+	}
+	if err = waitUpdatedDesktop(process.Process, expectedVersion); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
+func waitUpdatedDesktop(process windows.Handle, expectedVersion string) error {
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		state, err := windows.WaitForSingleObject(process, 0)
+		if err != nil {
+			return err
+		}
+		if state == windows.WAIT_OBJECT_0 {
+			return errors.New("updated application exited before startup")
+		}
+		peer, err := contactVPNPeer("desktop", "status", time.Second)
+		if err == nil && peer.HostVersion == expectedVersion {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("updated desktop helper did not report the expected version")
+}

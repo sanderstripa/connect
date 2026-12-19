@@ -38,6 +38,10 @@ func waitForTCPReady(ctx context.Context, addr string, timeout time.Duration) er
 			}
 			return waitCtx.Err()
 		}
-		time.Sleep(60 * time.Millisecond)
+		select {
+		case <-time.After(30 * time.Millisecond):
+		case <-waitCtx.Done():
+			return waitCtx.Err()
+		}
 	}
 }

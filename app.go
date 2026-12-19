@@ -13,16 +13,19 @@ import (
 	"time"
 
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/core"
+	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // App struct
 type App struct {
-	backend      *core.Backend
-	remote       *networkClient
-	shutdownOnce sync.Once
-	vpnListener  io.Closer
-	ready        chan struct{}
+	backend           *core.Backend
+	appUpdate         updates.AppUpdateJob
+	updateFailureOnce sync.Once
+	remote            *networkClient
+	shutdownOnce      sync.Once
+	vpnListener       io.Closer
+	ready             chan struct{}
 
 	runtimeFS   fs.FS
 	runtimeRoot string

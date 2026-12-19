@@ -38,6 +38,9 @@ func init() {
 }
 
 func main() {
+	if runStagedApplicationUpdate() {
+		return
+	}
 	if runChromeHost() {
 		return
 	}
@@ -101,6 +104,7 @@ func main() {
 		},
 		Windows: application.WindowsOptions{
 			DisableQuitOnLastWindowClosed: true,
+			AdditionalBrowserArgs:         ciWebviewArguments(),
 		},
 		Linux: application.LinuxOptions{
 			DisableQuitOnLastWindowClosed: true,

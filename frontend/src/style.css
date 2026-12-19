@@ -506,6 +506,8 @@ textarea:disabled {
 }
 .notice.error {
   color: var(--red);
+  /* Error notices must never intercept the action beneath the overlay. */
+  pointer-events: none;
 }
 .logs {
   max-height: 380px;

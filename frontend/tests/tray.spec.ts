@@ -7,7 +7,7 @@ const ids = Object.fromEntries([...bindings.matchAll(/export function (\w+)\([^]
 test('tray follows theme, toggles connection, selects profiles and allows capture keys', async ({page}) => {
   await page.setViewportSize({width: 220, height: 255});
   const cfg = {ui: {theme: 'light'}, activeNodeId: 'one', nodes: [{id:'one',name:'Первый'}, {id:'two',name:'Второй'}]};
-  const state = {running:false};
+  const state = {running:false,coreRunning:false,tunRunning:false,routeSetupError:''};
   const calls: string[] = [];
   const errors: string[] = [];
   let requestedHeight = 0;
@@ -21,8 +21,8 @@ test('tray follows theme, toggles connection, selects profiles and allows captur
       calls.push(method);
       if(method === 'GetConfig') result = cfg;
       if(method === 'GetState') result = state;
-      if(method === 'StartProxy') { expect(req.args.args[0].withTun).toBe(true); state.running = true; }
-      if(method === 'StopProxy') state.running = false;
+      if(method === 'StartProxy') { expect(req.args.args[0].withTun).toBe(true); state.running = state.coreRunning = state.tunRunning = true; }
+      if(method === 'StopProxy') state.running = state.coreRunning = state.tunRunning = false;
       if(method === 'SwitchNode') cfg.activeNodeId = req.args.args[0];
     }
     await route.fulfill({contentType:'application/json',body: JSON.stringify(result)});
@@ -34,6 +34,10 @@ test('tray follows theme, toggles connection, selects profiles and allows captur
   await page.setViewportSize({width:220,height:requestedHeight});
   await page.getByRole('button', {name:'Подключить',exact:true}).click();
   await expect(page.getByText('Состояние: подключено')).toBeVisible();
+  state.routeSetupError = 'route failed';
+  await expect(page.getByText('Проверка соединения')).toBeVisible();
+  expect(await page.getByText('Состояние: подключено').count()).toBe(0);
+  state.routeSetupError = '';
   await page.getByRole('button', {name:'Отключить',exact:true}).click();
   await page.getByRole('button', {name:'Выбор профиля'}).click();
   await page.getByRole('button', {name:'Второй'}).click();
