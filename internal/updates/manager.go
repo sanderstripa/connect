@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-var AppVersion = "1.5.6"
+var AppVersion = "1.5.7"
 
 var operations sync.Mutex
 

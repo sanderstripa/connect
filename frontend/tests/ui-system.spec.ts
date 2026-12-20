@@ -69,12 +69,20 @@ test('Soulu colours and window controls retain settings-only preferences and key
 
 test('Windows settings fit the fixed window including split tunneling and connection hint',async({browser})=>{
  const page=await browser.newPage({viewport:{width:410,height:660},userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'});
+ let running=false;
  const cfg:any={version:7,activeNodeId:'x',nodes:[{id:'x',name:'UI fixture',protocol:'xray',serverAddress:'example.test:443'}],routing:{proxyMode:'global',customRules:''},tun:{enabled:true},core:{autoStart:false},ui:{theme:'light',language:'ru'}};
- await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=req.args.methodName?.split('.').pop()||ids[req.args.methodID];if(method==='GetConfig')result=cfg;if(method==='SaveConfig')Object.assign(cfg,req.args.args[0]);if(method==='GetState')result={running:true,coreRunning:true,tunRunning:true,traffic:{recentBandwidth:[]},kernel:{},recentLogs:[]};if(method==='GetUpdateStatus')result={installed:'1.5.6'}}await route.fulfill({contentType:'application/json',body:JSON.stringify(result)})});
+ await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=req.args.methodName?.split('.').pop()||ids[req.args.methodID];if(method==='GetConfig')result=cfg;if(method==='SaveConfig')Object.assign(cfg,req.args.args[0]);if(method==='GetState')result={running,coreRunning:running,tunRunning:running,traffic:{recentBandwidth:[]},kernel:{},recentLogs:[]};if(method==='GetUpdateStatus')result={installed:'1.5.6'}}await route.fulfill({contentType:'application/json',body:JSON.stringify(result)})});
  try{
   await page.goto('/');await page.getByRole('button',{name:'Настройки',exact:true}).click();
   await expect(page.getByRole('button',{name:'Установить расширение для Chrome'})).toBeVisible();
   const fits=()=>page.locator('.page-settings').evaluate(e=>e.scrollHeight<=e.clientHeight&&e.scrollWidth<=e.clientWidth);
+  await expect.poll(fits).toBe(true);
+  await expect(page.locator('.reconnect-hint')).toHaveCount(0);
+  const footerGap=()=>page.locator('.connect-link').evaluate(e=>window.innerHeight-e.getBoundingClientRect().bottom);
+  await expect.poll(footerGap).toBeGreaterThanOrEqual(20);
+  await expect.poll(footerGap).toBeLessThanOrEqual(65);
+  running=true;
+  await expect(page.locator('.reconnect-hint')).toBeVisible();
   await expect.poll(fits).toBe(true);
   await page.getByRole('combobox',{name:'Режим'}).click();await page.getByRole('option',{name:'Все, кроме списка'}).click();
   await expect(page.getByRole('textbox',{name:'Домены исключений'})).toBeVisible();

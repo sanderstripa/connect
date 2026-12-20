@@ -35,14 +35,8 @@ function options(id:string):Release[] {
   if(current && item.installed) current.version=item.installed;
   return all.sort((a,b)=>compareVersion(id,b.version,a.version) ?? ((b.published||'').localeCompare(a.published||'')));
 }
-const previous=(id:string)=>{
-  const item=items.value[id]; if(!item||id==='geo')return '';
-  if(item.previous && !sameVersion(item.previous,item.installed))return item.previous;
-  if(id==='app')return options(id).find(r=>compareVersion(id,r.version,item.installed)===-1)?.version||'';
-  return '';
-};
 const direction=(id:string)=>compareVersion(id,selected.value[id]||'',installed(id));
-const target=(id:string)=>atInstalled(id)?previous(id):selected.value[id]||'';
+const target=(id:string)=>selected.value[id]||'';
 const versionLabel=(id:string)=>displayVersion(selected.value[id]||installed(id),id)|| (items.value[id]?text('Не определено','Unavailable'):'…');
 function resetSelection(id:string){
   const current=installed(id);
@@ -134,15 +128,15 @@ function actionLabel(id:string){
     if(appPhase.value==='restarting')return text('Перезапуск…','Restarting…');
   }
   if(working.value===id)return operation.value==='rollback'?text('Откат…','Rolling back…'):text('Установка…','Installing…');
-  if(id==='geo'&&atInstalled(id))return text('Актуально','Up to date');
-  if(atInstalled(id)||direction(id)===-1)return text('Откат','Roll back');
+  if(installed(id)&&atInstalled(id))return text('Актуальная версия','Current version');
+  if(direction(id)===-1)return text('Откат','Roll back');
   if(direction(id)===1)return text('Обновить','Update');
   return text('Установить','Install');
 }
 function primary(id:string){return id==='app'&&appPhase.value==='ready'||!atInstalled(id)&&direction(id)!==-1}
 function canAct(id:string){
   if(id==='app'&&appPhase.value==='ready')return !working.value;
-  return !blocked.value&&!!target(id)&&!(atInstalled(id)&&!previous(id))&&(id!=='geo'||!installed(id)||direction(id)===1);
+  return !blocked.value&&!!target(id)&&!atInstalled(id)&&(id!=='geo'||!installed(id)||direction(id)===1);
 }
 async function act(id:string){
   if(!canAct(id))return;
@@ -150,7 +144,7 @@ async function act(id:string){
     await perform('app',async()=>{await call('RestartApplicationUpdate');await pollAppProgress()});return
   }
   const version=target(id);
-  const restoring=atInstalled(id)||direction(id)===-1;
+  const restoring=direction(id)===-1;
   const useLocal=id!=='app'&&id!=='geo'&&!!items.value[id]?.previous&&sameVersion(version,items.value[id].previous);
   // Preserve the actual catalog spelling for downloads.
   const release=items.value[id]?.releases?.find(r=>sameVersion(r.version,version));
@@ -189,7 +183,7 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
       <button class="release-notes" @click="showReleaseNotes">{{text('Что нового','What’s new')}}</button>
       <button class="primary check-all" :disabled="blocked" :aria-busy="working==='all'" @click="checkAll()">{{working==='all'?text('Проверка…','Checking…'):text('Проверить обновления','Check for updates')}}</button>
     </section>
-    <label class="toggle-row preview-row">{{text('Предварительные выпуски','Pre-release versions')}}<input type="checkbox" role="switch" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch"/></label>
+    <div class="toggle-row preview-row"><span id="preview-label">{{text('Предварительные выпуски','Pre-release versions')}}</span><label class="preview-switch"><input type="checkbox" role="switch" aria-labelledby="preview-label" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch" aria-hidden="true"/></label></div>
     <article v-for="id in ids" :key="id" class="update-row" :aria-label="name(id)">
       <h2>{{name(id)}}</h2>
       <span class="ui-select-field version-field" :title="versionLabel(id)">
@@ -200,7 +194,7 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
         </select>
         <ChevronDown :size="14"/>
       </span>
-      <button class="row-action" :class="primary(id)?'primary':'secondary'" :disabled="!canAct(id)" :title="atInstalled(id)&&previous(id)?text('Откат к ','Roll back to ')+displayVersion(previous(id),id):undefined" @click="act(id)">{{actionLabel(id)}}</button>
+      <button class="row-action" :class="[primary(id)?'primary':'secondary',{'current-version':!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id}]" :disabled="!canAct(id)" @click="act(id)">{{actionLabel(id)}}</button>
     </article>
     <p v-if="notice" class="hint update-notice" role="status">{{notice}}</p>
     <p v-if="problem" class="notice error" role="alert"><span class="notice-symbol" aria-hidden="true">!</span><span>{{problem}}</span></p>
@@ -224,9 +218,10 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
 
 .spinning{animation:update-spin .9s linear infinite}
 @keyframes update-spin{to{transform:rotate(360deg)}}
-.preview-row{font-size:12px;padding:5px 0 15px;margin:0;min-height:44px;flex-shrink:0}
-.app-shell .preview-row input{inset:0;width:100%;height:100%;z-index:1}
-.preview-row:has(input:disabled){cursor:default}
+.preview-row{font-size:12px;padding:5px 0 15px;margin:0;min-height:44px;flex-shrink:0;cursor:default}
+.preview-switch{position:relative;display:flex;flex:0 0 40px;height:23px;cursor:pointer}
+.app-shell .preview-switch input{inset:0;width:100%;height:100%;z-index:1}
+.preview-switch:has(input:disabled){cursor:default}
 .update-row{display:grid;grid-template-columns: minmax(0, .94fr) minmax(0, 1.34fr) 88px;align-items:center;gap:8px;min-height:50px;padding:7px 0;border-top:1px solid var(--line)}
 .update-row:last-of-type{border-bottom:1px solid var(--line)}
 .update-row h2{font-size:12px;font-weight:500;min-width:0;white-space:nowrap}
@@ -236,6 +231,7 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
 .version-value{position:absolute;inset:0 23px 0 9px;display:block;line-height:36px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .version-field>svg{right:7px;z-index:2}
 .update-row .row-action{width:100%;height:36px;min-height:36px;font-size:10px;padding:0 3px;white-space:nowrap}
+.update-row .row-action.current-version{white-space:normal;line-height:1.15}
 .update-notice{margin:12px 0;line-height:1.55}
 @media(max-width:380px){.summary-meta{font-size:9px}.update-summary h2{font-size:14px}.update-row{grid-template-columns:minmax(0,.92fr) minmax(0,1.3fr) 78px;gap:6px}.update-row h2{font-size:10px}.version-value{font-size:10px}.update-row .row-action{font-size:9px}}
 </style>
