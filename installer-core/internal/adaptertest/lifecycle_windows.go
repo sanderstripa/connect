@@ -48,8 +48,11 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 			}
 			script := "$w=New-Object -ComObject WScript.Shell; $w.CreateShortcut("+psQuote(shortcut)+").TargetPath"
 			got, e := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-			if e != nil || !strings.EqualFold(strings.TrimSpace(string(got)), filepath.Join(root, executable)) {
-				t.Fatalf("invalid shortcut target: %s (%v)", got, e)
+			// WScript resolves DOS 8.3 paths to long paths; compare file identity.
+			actual, actualErr := os.Stat(strings.TrimSpace(string(got)))
+			expected, expectedErr := os.Stat(filepath.Join(root, executable))
+			if e != nil || actualErr != nil || expectedErr != nil || !os.SameFile(actual, expected) {
+				t.Fatalf("invalid shortcut target: %s (%v, %v, %v)", got, e, actualErr, expectedErr)
 			}
 		}
 		if a.Progress().Percent != 100 {
