@@ -363,6 +363,23 @@ func applyStagedApplication(root string) error {
 		}
 		return fn()
 	}
+	// Validate the installation registry before asking the existing UI to exit.
+	oldVersion := updates.AppVersion
+	key, regErr := registry.OpenKey(registry.LOCAL_MACHINE, appUninstallKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	registered := false
+	if regErr == nil {
+		defer key.Close()
+		dir, _, e := key.GetStringValue("InstallLocation")
+		registered = e == nil && strings.EqualFold(filepath.Clean(dir), filepath.Dir(spec.Executable))
+		if registered {
+			oldVersion, _, err = key.GetStringValue("DisplayVersion")
+			if err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(regErr, registry.ErrNotExist) {
+		return regErr
+	}
 	if err = os.WriteFile(filepath.Join(root, "ready"), []byte("ready"), 0600); err != nil {
 		return err
 	}
@@ -397,24 +414,7 @@ func applyStagedApplication(root string) error {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	// New version may begin only once the old application and helper are gone.
 	var transaction *updates.AppFileTransaction
-	oldVersion := updates.AppVersion
-	key, regErr := registry.OpenKey(registry.LOCAL_MACHINE, appUninstallKey, registry.QUERY_VALUE|registry.SET_VALUE)
-	registered := false
-	if regErr == nil {
-		defer key.Close()
-		dir, _, e := key.GetStringValue("InstallLocation")
-		registered = e == nil && strings.EqualFold(filepath.Clean(dir), filepath.Dir(spec.Executable))
-		if registered {
-			oldVersion, _, err = key.GetStringValue("DisplayVersion")
-			if err != nil {
-				return err
-			}
-		}
-	} else if !errors.Is(regErr, registry.ErrNotExist) {
-		return regErr
-	}
 	oldHelper, newHelper := spec.Executable, spec.Executable
 	if !protectedInstall {
 		oldHelper = filepath.Join(root, "ConnectUpdater.exe")

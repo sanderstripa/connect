@@ -107,12 +107,21 @@ func lockVPNTransition() (func(), error) {
 	}
 	var lock windows.Overlapped
 	handle := windows.Handle(file.Fd())
-	if err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &lock); err != nil {
-		file.Close()
-		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &lock)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			file.Close()
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			file.Close()
 			return nil, errors.New("Другое переключение VPN ещё выполняется")
 		}
-		return nil, err
+		time.Sleep(50 * time.Millisecond)
 	}
 	return func() {
 		_ = windows.UnlockFileEx(handle, 0, 1, 0, &lock)

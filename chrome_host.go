@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -138,6 +139,7 @@ func runChromeHost() bool {
 	defer close(done)
 	var output sync.Mutex
 	send := func(v chromeResponse) { output.Lock(); defer output.Unlock(); writeNativeMessage(os.Stdout, v) }
+	var browserOwnsProxy atomic.Bool
 	var ackMu sync.Mutex
 	var handoffID int
 	var ack chan error
@@ -227,7 +229,7 @@ func runChromeHost() bool {
 			versionMu.Lock()
 			loaded := loadedExtensionVersion
 			versionMu.Unlock()
-			return vpnPeerState{Running: state.Connected, HostVersion: updates.AppVersion, ExtensionVersion: loaded}, nil
+			return vpnPeerState{Running: state.Connected, ProxyClaimed: browserOwnsProxy.Load(), HostVersion: updates.AppVersion, ExtensionVersion: loaded}, nil
 		case "release":
 			desktop, err := contactVPNPeer("desktop", "status", 2*time.Second)
 			if err != nil || !desktop.Running {
@@ -260,6 +262,7 @@ func runChromeHost() bool {
 				return vpnPeerState{}, errors.New("Chrome закрыт")
 			}
 			// Chrome has already switched to the verified desktop route.
+			browserOwnsProxy.Store(false)
 			if err := b.StopProxy(); err != nil {
 				return vpnPeerState{}, fmt.Errorf("Не удалось остановить браузерное ядро: %w", err)
 			}
@@ -371,7 +374,11 @@ func runChromeHost() bool {
 			}
 		case "connect":
 			err = connectBrowserVPN(b, req)
+			// Chrome deliberately retains its blocking proxy after a failed connection.
+			// Desktop handoff must release that proxy even if the core is stopped.
+			browserOwnsProxy.Store(!errors.Is(err, errDesktopVPNActive))
 		case "disconnect":
+			browserOwnsProxy.Store(false)
 			err = b.StopProxy()
 		default:
 			err = fmt.Errorf("неизвестная команда")

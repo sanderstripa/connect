@@ -12,3 +12,10 @@ func TestLegacyInstallerCannotBeStartedFromUpdateEndpoint(t *testing.T) {
 		t.Fatal("headless helper attempted to launch setup", e)
 	}
 }
+
+func TestGeoRollbackIsDisabledAtTheAppEndpoint(t *testing.T) {
+	a := &App{}
+	if _, err := a.RollbackComponent("geo"); err == nil {
+		t.Fatal("Geo rollback exposed through application API")
+	}
+}

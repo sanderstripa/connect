@@ -16,7 +16,7 @@ var errDesktopVPNActive = errors.New("CONNECT_DESKTOP_VPN_ACTIVE")
 
 func (a *App) BrowserVPNActive() (bool, error) {
 	state, err := contactVPNPeer("browser", "status", 2*time.Second)
-	return state.Running, err
+	return state.Running || state.ProxyClaimed, err
 }
 
 func (a *App) StartProxyWithBrowserHandoff(req core.StartRequest) error {
@@ -61,6 +61,9 @@ func (a *App) startDesktopVPN(req core.StartRequest, confirmed bool) error {
 		return err
 	}
 	if _, err := contactVPNPeer("browser", "release", 18*time.Second); err != nil {
+		if state, statusErr := contactVPNPeer("browser", "status", 2*time.Second); statusErr == nil && !state.Running && !state.ProxyClaimed {
+			return nil
+		}
 		// Chrome may already have released its proxy even if the reply was lost.
 		// Keep the verified desktop route in place to protect its traffic.
 		return fmt.Errorf("Системный VPN включён, Chrome не подтвердил переключение: %w", err)
@@ -85,11 +88,11 @@ func (a *App) serveDesktopVPN() (io.Closer, error) {
 			if err != nil || !browser.Running {
 				return vpnPeerState{}, errors.New("VPN Chrome ещё не подключён")
 			}
-			rollbackUntil = time.Time{}
 			state = a.backend.GetState()
 			if !state.Running && !state.TunRunning {
 				return vpnPeerState{}, nil
 			}
+			rollbackUntil = time.Time{}
 			previous = core.StartRequest{WithTun: state.TunRunning}
 			if err := a.backend.StopProxy(); err != nil {
 				return vpnPeerState{}, err

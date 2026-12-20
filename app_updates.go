@@ -50,6 +50,9 @@ func (a *App) finishUpdate(result updates.Result, err error) (updates.Result, er
 	return result, nil
 }
 func (a *App) RollbackComponent(id string) (updates.Result, error) {
+	if id == "geo" {
+		return updates.Result{}, fmt.Errorf("GeoIP / GeoSite rollback is disabled")
+	}
 	if id == "app" {
 		status, err := a.GetUpdateStatus(id, false, false)
 		if err != nil {

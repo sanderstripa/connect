@@ -26,8 +26,8 @@ const installed=(id:string)=>items.value[id]?.installed||'';
 const atInstalled=(id:string)=>sameVersion(selected.value[id]||'',installed(id));
 function options(id:string):Release[] {
   const item=items.value[id]; if(!item)return [];
-  const all=[...(item.releases||[]).filter(r=>previews.value||!r.prerelease).map(r=>({...r}))];
-  for(const version of [item.installed,item.previous]) {
+  const all=[...(item.releases||[]).filter(r=>(previews.value||!r.prerelease)&&(id!=='geo'||!item.installed||compareVersion(id,r.version,item.installed)===1||sameVersion(r.version,item.installed))).map(r=>({...r}))];
+  for(const version of [item.installed,id==='geo'?'':item.previous]) {
     if(version && !all.some(r=>sameVersion(r.version,version))) all.push({version,prerelease:false});
   }
   // Prefer the actual installed spelling so the select value always matches.
@@ -36,7 +36,7 @@ function options(id:string):Release[] {
   return all.sort((a,b)=>compareVersion(id,b.version,a.version) ?? ((b.published||'').localeCompare(a.published||'')));
 }
 const previous=(id:string)=>{
-  const item=items.value[id]; if(!item)return '';
+  const item=items.value[id]; if(!item||id==='geo')return '';
   if(item.previous && !sameVersion(item.previous,item.installed))return item.previous;
   if(id==='app')return options(id).find(r=>compareVersion(id,r.version,item.installed)===-1)?.version||'';
   return '';
@@ -44,7 +44,11 @@ const previous=(id:string)=>{
 const direction=(id:string)=>compareVersion(id,selected.value[id]||'',installed(id));
 const target=(id:string)=>atInstalled(id)?previous(id):selected.value[id]||'';
 const versionLabel=(id:string)=>displayVersion(selected.value[id]||installed(id),id)|| (items.value[id]?text('Не определено','Unavailable'):'…');
-function resetSelection(id:string){selected.value[id]=installed(id)}
+function resetSelection(id:string){
+  const current=installed(id);
+  const latest=options(id).find(r=>!current||compareVersion(id,r.version,current)===1);
+  selected.value[id]=latest?.version||current;
+}
 async function status(id:string,check:boolean){
   const item=await call('GetUpdateStatus',id,check,previews.value) as Component;
   items.value[id]=item;
@@ -130,6 +134,7 @@ function actionLabel(id:string){
     if(appPhase.value==='restarting')return text('Перезапуск…','Restarting…');
   }
   if(working.value===id)return operation.value==='rollback'?text('Откат…','Rolling back…'):text('Установка…','Installing…');
+  if(id==='geo'&&atInstalled(id))return text('Актуально','Up to date');
   if(atInstalled(id)||direction(id)===-1)return text('Откат','Roll back');
   if(direction(id)===1)return text('Обновить','Update');
   return text('Установить','Install');
@@ -137,7 +142,7 @@ function actionLabel(id:string){
 function primary(id:string){return id==='app'&&appPhase.value==='ready'||!atInstalled(id)&&direction(id)!==-1}
 function canAct(id:string){
   if(id==='app'&&appPhase.value==='ready')return !working.value;
-  return !blocked.value&&!!target(id)&&!(atInstalled(id)&&!previous(id));
+  return !blocked.value&&!!target(id)&&!(atInstalled(id)&&!previous(id))&&(id!=='geo'||!installed(id)||direction(id)===1);
 }
 async function act(id:string){
   if(!canAct(id))return;
@@ -146,15 +151,15 @@ async function act(id:string){
   }
   const version=target(id);
   const restoring=atInstalled(id)||direction(id)===-1;
-  const useLocal=id!=='app'&&!!items.value[id]?.previous&&sameVersion(version,items.value[id].previous);
+  const useLocal=id!=='app'&&id!=='geo'&&!!items.value[id]?.previous&&sameVersion(version,items.value[id].previous);
   // Preserve the actual catalog spelling for downloads.
   const release=items.value[id]?.releases?.find(r=>sameVersion(r.version,version));
   await perform(id,async()=>{
     operation.value=restoring?'rollback':'install';
     if(id==='app'){
       progress.value={phase:'downloading',downloaded:0,total:0};
-      try{await call('PrepareApplicationUpdate',release?.version||version);await pollAppProgress()}
-      catch(e){progress.value={phase:'failed',downloaded:0,total:0};throw e}
+      try{await call('PrepareApplicationUpdate',release?.version||version);progress.value={...progress.value,phase:'ready'};await call('RestartApplicationUpdate');await pollAppProgress()}
+      catch(e){await pollAppProgress();if(appPhase.value!=='ready')progress.value={phase:'failed',downloaded:0,total:0};throw e}
       return
     }
     if(useLocal)await call('RollbackComponent',id);
@@ -219,7 +224,9 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
 
 .spinning{animation:update-spin .9s linear infinite}
 @keyframes update-spin{to{transform:rotate(360deg)}}
-.preview-row{font-size:12px;padding:5px 0 15px;margin:0;min-height:44px}
+.preview-row{font-size:12px;padding:5px 0 15px;margin:0;min-height:44px;flex-shrink:0}
+.app-shell .preview-row input{inset:0;width:100%;height:100%;z-index:1}
+.preview-row:has(input:disabled){cursor:default}
 .update-row{display:grid;grid-template-columns: minmax(0, .94fr) minmax(0, 1.34fr) 88px;align-items:center;gap:8px;min-height:50px;padding:7px 0;border-top:1px solid var(--line)}
 .update-row:last-of-type{border-bottom:1px solid var(--line)}
 .update-row h2{font-size:12px;font-weight:500;min-width:0;white-space:nowrap}

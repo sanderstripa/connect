@@ -217,3 +217,21 @@ test('new worker retries an unresponsive native version handshake within the upd
  assert.equal(h.local.connectPendingAppUpdate,undefined);
  assert.equal(h.commands.filter(action=>action==='version').length,2);
 });
+
+test('late stopped event does not overwrite desktop handoff state and switching remains repeatable',async()=>{
+ const h=harness();
+ await h.send('connect');
+ for(let i=0;i<3;i++){
+  const id=100+i;
+  h.listeners.port.receive({event:'release-browser',handoffId:id,activeNodeId:'one'});
+  await settle();
+  h.listeners.port.receive({event:'stopped',connected:false,desktopRunning:false});
+  await settle();
+  assert.equal(h.storage.view.desktopRunning,true);
+  assert.equal(h.storage.desired,false);
+  assert.equal(h.storage.view.connected,false);
+  const result=await h.send('connect');
+  assert.equal(result.ok,true);
+  assert.equal(result.connected,true);
+ }
+});

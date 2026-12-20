@@ -33,7 +33,7 @@ func prepareChromeUpdate(version string, contact chromeUpdateContact) (*chromeUp
 	if err != nil {
 		return nil, err
 	}
-	if response.Running || response.ExtensionVersion != state.ExtensionVersion || response.HostVersion != state.HostVersion {
+	if response.Running || response.ProxyClaimed || response.ExtensionVersion != state.ExtensionVersion || response.HostVersion != state.HostVersion {
 		_, _ = contact("browser", "cancel-update:"+version, 2*time.Second)
 		return nil, errors.New("Chrome worker changed during update preparation")
 	}
@@ -67,7 +67,7 @@ func (l *chromeUpdateLease) WaitVerified(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		state, err := l.contact("browser", "status", time.Second)
-		if err == nil && state.HostVersion == l.version && state.ExtensionVersion == l.version && !state.Running {
+		if err == nil && state.HostVersion == l.version && state.ExtensionVersion == l.version && !state.Running && !state.ProxyClaimed {
 			return nil
 		}
 		select {

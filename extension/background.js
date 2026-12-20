@@ -1,16 +1,16 @@
 const HOST='com.sanderstripa.connect';
 let port,sequence=0,pending=new Map(),queue=Promise.resolve();
 let closing=false,lifecycleEpoch=0;
-let pendingHandoff=null;
+let pendingHandoff=null,releaseInFlight=null,handoffGeneration=0;
 let updateTimer,updatePolling=false;
 const UPDATE_KEY='connectPendingAppUpdate',UPDATE_ALARM='connect-app-update';
 const snapshot={connected:false,nodes:[],activeNodeId:'',busy:false,operation:'',desktopRunning:false,confirmDesktop:false};
 async function publish(error=''){const saved=await chrome.storage.session.get(['desired','desiredNodeId']);await chrome.storage.local.set({view:{...snapshot,desired:!!saved.desired,desiredNodeId:saved.desiredNodeId||snapshot.activeNodeId,error}});chrome.action.setBadgeText({text:snapshot.connected?'ON':''});}
 function request(action,data={}){if(closing)return Promise.reject(new Error('Browser session ended'));if(!port){port=chrome.runtime.connectNative(HOST);const current=port;port.onMessage.addListener(m=>{if(port!==current||closing)return;
-if(m.event==='release-browser'){releaseToDesktop(current,m).catch(console.error);return;}
+if(m.event==='release-browser'){handoffGeneration++;const release=releaseToDesktop(current,m);releaseInFlight=release;release.catch(console.error).finally(()=>{if(releaseInFlight===release)releaseInFlight=null;});return;}
 if(m.event==='desktop-status'){snapshot.desktopRunning=m.desktopRunning;publish().catch(console.error);return;}
 if(['prepare-update','release-update','cancel-update'].includes(m.event)){queue=queue.catch(()=>{}).then(()=>handleAppUpdateEvent(current,m));return;}
-if(pending.get(m.id)?.action!=='version')Object.assign(snapshot,m);if(m.event==='stopped'){snapshot.connected=false;if(snapshot.busy)return;chrome.storage.session.get('desired').then(({desired})=>publish(desired?'Соединение прервано. Трафик заблокирован до переподключения.':''));return;}const p=pending.get(m.id);if(p){clearTimeout(p.timer);pending.delete(m.id);m.ok?p.resolve(m):p.reject(new Error(m.error||'Не удалось выполнить действие'));}});port.onDisconnect.addListener(()=>{if(port!==current)return;const detail=chrome.runtime.lastError?.message;if(port===current)port=null;for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error(detail||'Помощник недоступен. Установите Connect с компонентом Chrome.'));}pending.clear();snapshot.connected=false;snapshot.desktopRunning=false;chrome.storage.session.get('desired').then(({desired})=>publish(desired?'Связь с помощником потеряна.':''));});}return new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Сервер не ответил. Проверьте настройки.'));},action==='version'?3000:110000);pending.set(id,{resolve,reject,timer,action});port.postMessage({id,action,extensionVersion:chrome.runtime.getManifest().version,...data});});}
+if(m.event==='stopped'){if(snapshot.busy||releaseInFlight)return;snapshot.connected=false;chrome.storage.session.get('desired').then(({desired})=>publish(desired?'Соединение прервано. Трафик заблокирован до переподключения.':''));return;}const p=pending.get(m.id);if(p){if(p.action!=='version'&&p.generation===handoffGeneration)Object.assign(snapshot,m);clearTimeout(p.timer);pending.delete(m.id);m.ok?p.resolve(m):p.reject(new Error(m.error||'Не удалось выполнить действие'));}});port.onDisconnect.addListener(()=>{if(port!==current)return;const detail=chrome.runtime.lastError?.message;if(port===current)port=null;for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error(detail||'Помощник недоступен. Установите Connect с компонентом Chrome.'));}pending.clear();snapshot.connected=false;snapshot.desktopRunning=false;chrome.storage.session.get('desired').then(({desired})=>publish(desired?'Связь с помощником потеряна.':''));});}return new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Сервер не ответил. Проверьте настройки.'));},action==='version'?3000:110000);pending.set(id,{resolve,reject,timer,action,generation:handoffGeneration});port.postMessage({id,action,extensionVersion:chrome.runtime.getManifest().version,...data});});}
 async function setProxy(){const settings=await chrome.proxy.settings.get({incognito:false});if(!['controllable_by_this_extension','controlled_by_this_extension'].includes(settings.levelOfControl))throw new Error('Настройки прокси заняты другим расширением или политикой Chrome.');const {bypassDomains=[]}=await chrome.storage.local.get('bypassDomains');await chrome.proxy.settings.set({scope:'regular',value:{mode:'fixed_servers',rules:{singleProxy:{scheme:'socks5',host:'127.0.0.1',port:17991},bypassList:['localhost','127.0.0.1','[::1]',...bypassDomains.flatMap(d=>[d,'*.'+d])]}}});await chrome.privacy.network.webRTCIPHandlingPolicy.set({scope:'regular',value:'disable_non_proxied_udp'});}
 async function disconnect(){await chrome.storage.session.set({desired:false,desiredNodeId:''});await chrome.proxy.settings.clear({scope:'regular'});await chrome.privacy.network.webRTCIPHandlingPolicy.clear({scope:'regular'});await request('disconnect');snapshot.connected=false;}
 async function openPopup(popup='popup.html'){
@@ -23,7 +23,7 @@ async function releaseToDesktop(current,message){
   await chrome.privacy.network.webRTCIPHandlingPolicy.clear({scope:'regular'});
   await chrome.storage.session.set({desired:false,desiredNodeId:''});
   await chrome.proxy.settings.clear({scope:'regular'});
-  snapshot.connected=false;snapshot.desktopRunning=true;
+  snapshot.connected=false;snapshot.desktopRunning=true;pendingHandoff=null;snapshot.confirmDesktop=false;
  }catch(e){
   handoffError=e.message;
   await chrome.storage.session.set({desired:true,desiredNodeId:message.activeNodeId}).catch(console.error);
@@ -54,7 +54,7 @@ async function connectNode(nodeId,confirmed=false){
  }
 }
 async function dispatch(m){
- await initialized;const epoch=lifecycleEpoch;
+ await initialized;if(releaseInFlight)await releaseInFlight;const epoch=lifecycleEpoch;
  if(closing)return {...snapshot,ok:true,desired:false};
  const update=(await chrome.storage.local.get(UPDATE_KEY))[UPDATE_KEY];
  if(update&&Date.now()<update.deadline){

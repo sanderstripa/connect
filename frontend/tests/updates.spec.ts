@@ -7,7 +7,7 @@ test('updates show installed versions, preview releases, per-component updates a
  let cfg:any={version:7,activeNodeId:'',nodes:[],routing:{proxyMode:'global',customRules:''},tun:{enabled:true},core:{autoStart:false},ui:{theme:'light',language:'ru'}};
  const versions:any={app:'1.5.3',xray:'v26.11.9',sudoku:'v0.5.2-1+connect.1.5.3',geo:'202612182203',amneziawg:'v1.5.3'};const previous:any={geo:'202612172203'};const calls:any[]=[];let appProgress={phase:'available',downloaded:0,total:0};
  let updatesAvailable=false;
- const catalog:any={amneziawg:[{version:'v1.5.3',prerelease:false}],app:[{version:'v1.5.4',prerelease:false},{version:'v1.5.3',prerelease:false},{version:'v1.5.2',prerelease:false}],xray:[{version:'v26.12.1-rc.2',prerelease:true},{version:'v26.12.1',prerelease:false},{version:'v26.11.9',prerelease:false}],sudoku:[{version:'v0.5.2-1+connect.1.5.3',prerelease:false}],geo:[{version:'202612182203',prerelease:false}]};
+ const catalog:any={amneziawg:[{version:'v1.5.3',prerelease:false}],app:[{version:'v1.5.4',prerelease:false},{version:'v1.5.3',prerelease:false},{version:'v1.5.2',prerelease:false}],xray:[{version:'v26.12.1-rc.2',prerelease:true},{version:'v26.12.1',prerelease:false},{version:'v26.11.9',prerelease:false}],sudoku:[{version:'v0.5.2-1+connect.1.5.3',prerelease:false}],geo:[{version:'202612202203',prerelease:false},{version:'202612182203',prerelease:false},{version:'202612172203',prerelease:false}]};
  page.on('dialog',()=>{throw new Error('Updates must start without a confirmation dialog')});
  await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=req.args.methodName?.split('.').pop()||ids[req.args.methodID];const args=req.args.args||[];
  if(method==='GetConfig')result=cfg;if(method==='GetState')result={running:false,traffic:{recentBandwidth:[]},recentLogs:[],kernel:{}};
@@ -34,6 +34,9 @@ test('updates show installed versions, preview releases, per-component updates a
  await expect(select).not.toContainText('rc.2');
  await expect(x.getByRole('button',{name:'Откат',exact:true})).toBeDisabled();
  await expect(page.locator('.update-row')).toHaveCount(5);
+ const geo=page.getByRole('article',{name:'GeoIP / GeoSite',exact:true});
+ await expect(geo.getByRole('button',{name:'Актуально',exact:true})).toBeDisabled();
+ await expect(geo.getByRole('combobox')).not.toContainText('202612172203');
  if(process.env.SUDOKU_PREVIEW_DIR){
   const capture=async (theme:'light'|'dark',state:'up-to-date'|'update-available')=>{
     await page.locator('html').evaluate((e,t)=>e.setAttribute('data-theme',t),theme);
@@ -56,15 +59,19 @@ test('updates show installed versions, preview releases, per-component updates a
  updatesAvailable=true;await refresh.click();await expect(refresh).toBeEnabled();
  await expect(page.getByRole('heading',{name:'Доступны обновления'})).toBeVisible();
  const before=await x.getByRole('button').boundingBox();
- await select.selectOption('v26.12.1');
+ await expect(select).toHaveValue('v26.12.1');
+ await expect(app.getByRole('combobox')).toHaveValue('v1.5.4');
+ await expect(geo.getByRole('combobox')).toHaveValue('202612202203');
  await expect(x.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
  expect(await x.getByRole('button').boundingBox()).toEqual(before);
  expect(calls.filter(c=>c.method==='UpdateComponent')).toHaveLength(0);
  await x.getByRole('button',{name:'Обновить',exact:true}).click();
  await expect(select).toHaveValue('v26.12.1');
  await x.getByRole('button',{name:'Откат',exact:true}).click();
- await expect(select).toHaveValue('v26.11.9');
- await page.getByRole('switch',{name:'Предварительные выпуски'}).check();
+ await expect(select).toHaveValue('v26.12.1');
+ await expect(select).toContainText('v26.11.9 · установлена');
+ await page.locator('.preview-row').click({position:{x:12,y:12}});
+ await expect(page.getByRole('switch',{name:'Предварительные выпуски'})).toBeChecked();
  await expect(select).toContainText('v26.12.1-rc.2 · предварительная');
  await expect(refresh).toBeEnabled();
  expect(await select.locator('option').allTextContents()).toEqual(['v26.12.1','v26.12.1-rc.2 · предварительная','v26.11.9 · установлена']);
@@ -81,8 +88,7 @@ test('updates show installed versions, preview releases, per-component updates a
  await app.getByRole('button',{name:'Обновить',exact:true}).click();
  await expect(app.getByRole('button',{name:'Загрузка…'})).toBeDisabled();
  await expect(app.getByRole('button',{name:'Установка…'})).toBeDisabled();
- await expect(app.getByRole('button',{name:'Перезапуск',exact:true})).toBeEnabled();
- await app.getByRole('button',{name:'Перезапуск',exact:true}).click();
+ // The update automatically starts the prepared restart without a second click.
  await expect(app.getByRole('button',{name:'Перезапуск…'})).toBeDisabled();
  expect(calls.filter(c=>c.method==='PrepareApplicationUpdate')).toEqual([{method:'PrepareApplicationUpdate',version:'v1.5.4'}]);
  expect(calls.filter(c=>c.method==='RestartApplicationUpdate')).toHaveLength(1);

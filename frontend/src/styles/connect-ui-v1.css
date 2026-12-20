@@ -135,3 +135,25 @@
 .app-shell .window-actions button:not(.pointer-hover):hover { background:transparent; color:var(--text); }
 /* Reset immediately: a fade paused while hidden can resume on tray restore. */
 .app-shell .window-actions button:not(.pointer-hover) { transition:none; }
+
+/* Approved compact settings layout; keep the home and update views unchanged. */
+.app-shell:has(.page-settings) .titlebar { height:46px; }
+.app-shell:has(.page-settings) .settings-toggle-row { flex-basis:26px; }
+.app-shell .page-settings { padding-top:2px; padding-bottom:8px; scrollbar-gutter:auto; }
+.app-shell .page-settings .settings-section { padding:10px 0; }
+.app-shell .page-settings .settings-appearance { padding-top:0; }
+.app-shell .page-settings .settings-section h2 { margin-bottom:7px; }
+.app-shell .page-settings .appearance-heading h2 { margin-bottom:0; }
+.app-shell .page-settings .appearance-heading { margin-bottom:6px; }
+.app-shell .page-settings .about-connect .settings-links { margin-top:8px; }
+.app-shell .page-settings .connect-link { margin-top:8px; }
+.app-shell .page-settings .reconnect-hint { margin-bottom:6px; }
+/* Fit the domain editor and connected-state hint without hiding controls. */
+.app-shell .page-settings:has(textarea) .settings-section { padding-block:6px; }
+.app-shell .page-settings:has(textarea) .settings-appearance { padding-top:0; }
+.app-shell .page-settings:has(textarea) .theme-picker button { min-height:30px; }
+.app-shell .page-settings:has(textarea) .toggle-row { min-height:28px; }
+.app-shell .page-settings:has(textarea) textarea { height:54px; min-height:54px; }
+@media(max-height:560px) {
+  .app-shell .page-settings .settings-section { padding-block:4px; }
+}

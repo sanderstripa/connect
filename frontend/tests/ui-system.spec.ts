@@ -5,7 +5,7 @@ const ids=Object.fromEntries([...bindings.matchAll(/export function (\w+)\([^]*?
 
 test('font asset and native shell dimensions remain unchanged',()=>{
  const native=fs.readFileSync('../main.go','utf8');
- for(const [key,value] of [['Width','410'],['Height','660'],['MinWidth','360'],['MinHeight','660'],['Frameless','true']])expect(native).toMatch(new RegExp('\\b'+key+':\\s+'+value+','));
+ for(const [key,value] of [['Width','410'],['Height','660'],['MinWidth','410'],['MinHeight','660'],['MaxWidth','410'],['MaxHeight','660'],['DisableResize','true'],['Frameless','true']])expect(native).toMatch(new RegExp('\\b'+key+':\\s+'+value+','));
  const expected:Record<string,string>={
   'src/assets/fonts/Montserrat.ttf':'0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7',
   '../docs/assets/CONNECT-settings-08.svg':'3f14c9094a96c13584a5514ef648a25cfbcb95371668036279ef4cb8051baf18'};
@@ -65,4 +65,20 @@ test('Soulu colours and window controls retain settings-only preferences and key
  }
 
  await page.emulateMedia({reducedMotion:'reduce'});await expect(page.getByRole('button',{name:'Dark',exact:true})).toHaveCSS('transition-duration','0s');
+});
+
+test('Windows settings fit the fixed window including split tunneling and connection hint',async({browser})=>{
+ const page=await browser.newPage({viewport:{width:410,height:660},userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'});
+ const cfg:any={version:7,activeNodeId:'x',nodes:[{id:'x',name:'UI fixture',protocol:'xray',serverAddress:'example.test:443'}],routing:{proxyMode:'global',customRules:''},tun:{enabled:true},core:{autoStart:false},ui:{theme:'light',language:'ru'}};
+ await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=req.args.methodName?.split('.').pop()||ids[req.args.methodID];if(method==='GetConfig')result=cfg;if(method==='SaveConfig')Object.assign(cfg,req.args.args[0]);if(method==='GetState')result={running:true,coreRunning:true,tunRunning:true,traffic:{recentBandwidth:[]},kernel:{},recentLogs:[]};if(method==='GetUpdateStatus')result={installed:'1.5.6'}}await route.fulfill({contentType:'application/json',body:JSON.stringify(result)})});
+ try{
+  await page.goto('/');await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Установить расширение для Chrome'})).toBeVisible();
+  const fits=()=>page.locator('.page-settings').evaluate(e=>e.scrollHeight<=e.clientHeight&&e.scrollWidth<=e.clientWidth);
+  await expect.poll(fits).toBe(true);
+  await page.getByRole('combobox',{name:'Режим'}).click();await page.getByRole('option',{name:'Все, кроме списка'}).click();
+  await expect(page.getByRole('textbox',{name:'Домены исключений'})).toBeVisible();
+  await expect.poll(fits).toBe(true);
+  await page.getByRole('button',{name:'Тёмная',exact:true}).click();await expect.poll(fits).toBe(true);
+ }finally{await page.close();}
 });
