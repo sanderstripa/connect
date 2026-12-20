@@ -58,12 +58,22 @@ test('updates show installed versions, preview releases, per-component updates a
 
  updatesAvailable=true;await refresh.click();await expect(refresh).toBeEnabled();
  await expect(page.getByRole('heading',{name:'Доступны обновления'})).toBeVisible();
- const before=await x.getByRole('button').boundingBox();
  await expect(select).toHaveValue('v26.12.1');
  await expect(app.getByRole('combobox')).toHaveValue('v1.5.4');
  await expect(geo.getByRole('combobox')).toHaveValue('202612202203');
  await expect(x.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
- expect(await x.getByRole('button').boundingBox()).toEqual(before);
+ // The automatic catalog refresh may change the summary and scroll offset.
+ // Compare the button's position inside its row across explicit selections.
+ const buttonGeometry=()=>x.getByRole('button').evaluate(e=>{
+  const b=e.getBoundingClientRect(),row=e.closest('.update-row')!.getBoundingClientRect();
+  return {x:b.x-row.x,y:b.y-row.y,width:b.width,height:b.height};
+ });
+ const before=await buttonGeometry();
+ await select.selectOption('v26.11.9');
+ await expect(x.getByRole('button',{name:'Откат',exact:true})).toBeDisabled();
+ await select.selectOption('v26.12.1');
+ await expect(x.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
+ expect(await buttonGeometry()).toEqual(before);
  expect(calls.filter(c=>c.method==='UpdateComponent')).toHaveLength(0);
  await x.getByRole('button',{name:'Обновить',exact:true}).click();
  await expect(select).toHaveValue('v26.12.1');
