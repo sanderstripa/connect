@@ -99,3 +99,39 @@ progress::-webkit-progress-value { background: var(--button); }
 /* Explicit centers are independent of caption font and hit-area dimensions. */
 .tools button::before { left:50%; top:50%; transform:translate(-50%,-50%); pointer-events:none; }
 .tools button::after { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); pointer-events:none; }
+
+/* VPN-only four-stage installation. Other product layouts keep the existing rules. */
+html[data-guided=true] #languageSelectLabel{display:block;font-size:12px;margin:0 0 8px}
+/* Match the native styled popup: 9px card, 34px items,
+   inset 6px hover surface and check mark in the leading column. */
+html[data-guided=true] #languageDropdown{position:relative;width:228px;margin-bottom:16px;--wails-draggable:no-drag;--language-menu:#fcfcfd;--language-menu-line:#e6e7e9;--language-menu-hover:#ededef}
+html[data-guided=true][data-theme=dark] #languageDropdown{--language-menu:#111215;--language-menu-line:#292a2e;--language-menu-hover:#202125}
+html[data-guided=true] #languageSelect{position:relative;display:flex;align-items:center;width:100%;height:42px;text-align:left;padding:8px 40px 8px 12px;border:1px solid var(--line);border-radius:7px;background:var(--field);color:var(--text);font:500 13px Montserrat,sans-serif;cursor:pointer}
+html[data-guided=true] #languageSelect:hover:not(:disabled){background:var(--field);filter:none}
+html[data-guided=true] .language-chevron{position:absolute;right:14px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+html[data-guided=true] #languageSelect[aria-expanded=true] .language-chevron{transform:translateY(-50%) rotate(180deg)}
+html[data-guided=true] #languageChoices{position:absolute;z-index:5;top:calc(100% + 4px);left:0;right:0;padding:5px 4px;background:var(--language-menu);border:1px solid var(--language-menu-line);border-radius:9px;box-shadow:0 6px 16px #00000018;--wails-draggable:no-drag}
+html[data-guided=true] #languageChoices .language-option{position:relative;display:flex;align-items:center;width:100%;height:34px;padding:0 10px 0 29px;text-align:left;color:var(--text);background:transparent;border-radius:6px;font:400 13px Montserrat,sans-serif;filter:none}
+html[data-guided=true] #languageChoices .language-option[data-active=true],html[data-guided=true] #languageChoices .language-option:hover:not(:disabled){background:var(--language-menu-hover);filter:none}
+html[data-guided=true] #languageChoices .language-check{position:absolute;left:10px;top:50%;width:7px;height:12px;border:solid currentColor;border-width:0 1.7px 1.7px 0;transform:translateY(-60%) rotate(45deg);visibility:hidden;pointer-events:none}
+html[data-guided=true] #languageChoices .language-option[aria-selected=true] .language-check{visibility:visible}
+html[data-guided=true] #languageSelect:focus-visible{outline:2px solid var(--button);outline-offset:3px}
+html[data-guided=true] #languageStep h1{margin-bottom:20px}
+html[data-guided=true] #settings .settings-heading{margin-bottom:34px}
+html[data-guided=true] #settings .path-line{margin-bottom:25px}
+html[data-guided=true] #settings #back{position:absolute;bottom:32px;left:0;min-height:49px;min-width:106px;border:1px solid var(--line);border-radius:10px}
+html[data-guided=true] #settings #accept{position:absolute;bottom:32px;right:0}
+html[data-guided=true] #successCheck{width:44px;height:44px;border-radius:50%;background:#2eaf68;position:relative;margin:0 0 15px;flex-shrink:0}
+html[data-guided=true] #successCheck::after{content:'';position:absolute;left:15px;top:10px;width:10px;height:18px;border:solid white;border-width:0 3px 3px 0;transform:rotate(45deg)}
+html[data-guided=true] #finish #launchRow{order:1;margin:0 0 16px}
+html[data-guided=true] #finish #done{order:2}
+html[data-guided=true] body[data-stage=settings] #failure{bottom:92px}
+
+/* Leave room for the VPN-specific Chrome option and the error message above the navigation. */
+html[data-guided=true] #settings .settings-heading{margin-bottom:23px}
+html[data-guided=true] #settings .path-line{margin-bottom:13px}
+html[data-guided=true] #settings #productOptions{min-height:0}
+html[data-guided=true] #settings #back:hover:not(:disabled){background:var(--hover);text-decoration:none}
+html[data-guided=true] #finish #chromeGuide{margin-bottom:12px}
+html[data-guided=true] #finish:has(#chromeGuide:not([hidden])){padding-bottom:10px}
+html[data-guided=true] #finish:has(#chromeGuide:not([hidden])) #successCheck{margin-bottom:10px}

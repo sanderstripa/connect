@@ -19,6 +19,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 //go:embed web
@@ -140,7 +141,27 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
+// VPN follows the Windows app theme, not the taskbar/system shell theme.
+func windowsAppTheme() string {
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer key.Close()
+	value, _, err := key.GetIntegerValue("AppsUseLightTheme")
+	if err != nil {
+		return ""
+	}
+	if value == 0 {
+		return "dark"
+	}
+	return "light"
+}
+
 func Run(config Config, adapter Adapter) error {
+	if config.ID == "connect" {
+		config.SystemTheme = windowsAppTheme()
+	}
 	token := make([]byte, 32)
 	if _, err := rand.Read(token); err != nil {
 		return err

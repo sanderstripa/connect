@@ -7,6 +7,8 @@ package adaptertest
 import (
 	"bytes"
 	"connect-installer.local/core/core"
+	"connect-installer.local/core/installprefs"
+	"encoding/json"
 	"connect-installer.local/core/products"
 	"golang.org/x/sys/windows/registry"
 	"os"
@@ -31,6 +33,38 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 		t.Fatal("application missing", err)
 	}
 	if id == "connect" {
+		preferencePath := filepath.Join(root, installprefs.File)
+		raw, err := os.ReadFile(preferencePath)
+		var prefs installprefs.Preferences
+		if err != nil || json.Unmarshal(raw, &prefs) != nil || !prefs.Valid() || prefs.Language != "ru" || prefs.Theme != "light" {
+			t.Fatalf("initial language/theme handoff: %s (%v)", raw, err)
+		}
+		for _, shortcut := range []string{
+			filepath.Join(os.Getenv("PUBLIC"), "Desktop", "Connect.lnk"),
+			filepath.Join(os.Getenv("ProgramData"), `Microsoft\Windows\Start Menu\Programs\Connect\Connect.lnk`),
+		} {
+			if _, err := os.Stat(shortcut); err != nil {
+				t.Fatal("shortcut missing", shortcut, err)
+			}
+			script := "$w=New-Object -ComObject WScript.Shell; $w.CreateShortcut("+psQuote(shortcut)+").TargetPath"
+			got, e := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+			if e != nil || !strings.EqualFold(strings.TrimSpace(string(got)), filepath.Join(root, executable)) {
+				t.Fatalf("invalid shortcut target: %s (%v)", got, e)
+			}
+		}
+		if a.Progress().Percent != 100 {
+			t.Fatal("successful install did not report 100 percent")
+		}
+		// Reinstall before the first launch must keep the original preference ID.
+		repeat := o
+		repeat.Language, repeat.Theme = "en", "dark"
+		if err := newAdapter().Install(repeat); err != nil {
+			t.Fatal("reinstall before initial launch", err)
+		}
+		got, err := os.ReadFile(preferencePath)
+		if err != nil || !bytes.Equal(got, raw) {
+			t.Fatal("reinstall reset initial selection", err)
+		}
 		if _, err := os.Stat(filepath.Join(root, "ChromeExtension")); !os.IsNotExist(err) {
 			t.Fatalf("clean install without Chrome opt-in: %v", err)
 		}

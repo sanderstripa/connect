@@ -9,6 +9,7 @@ type Config struct {
 	Name         string `json:"name"`
 	Version      string `json:"version"`
 	Path         string `json:"path"`
+	SystemTheme  string `json:"systemTheme,omitempty"`
 	Chrome       bool   `json:"chrome"`
 	PostInstall  string `json:"postInstall,omitempty"`
 	Ribbon       fs.FS  `json:"-"`

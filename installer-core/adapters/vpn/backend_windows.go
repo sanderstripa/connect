@@ -246,9 +246,9 @@ func (s *setup) install(desktop bool, chrome bool, startMenu bool, destination s
 		if err = enableAutostart(dir); err != nil {
 			return err
 		}
-	} else if err = os.Remove(filepath.Join(dir, installprefs.File)); err != nil && !os.IsNotExist(err) {
-		return err
 	}
+	// Retain the previous receipt on reinstall, including before the first launch.
+	// The application applies each preference ID only once and keeps later user choices.
 	s.dir, s.installed, s.chrome = dir, true, chrome
 	changed := append([]string{filepath.Join(dir, "Connect.exe"), filepath.Join(dir, "Uninstall.exe"), iconPath}, destinations...)
 	// Ask Explorer to refresh pinned shortcut views too; rewriting a .lnk alone
