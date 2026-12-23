@@ -15,6 +15,7 @@ type Config struct {
 	Chrome               bool   `json:"chrome"`
 	Guided               bool   `json:"guided,omitempty"`
 	GuidedUninstall      bool   `json:"guidedUninstall,omitempty"`
+	WipeOnUninstall      bool   `json:"wipeOnUninstall,omitempty"`
 	ShowVersion          bool   `json:"showVersion,omitempty"`
 	ProgressDetail       bool   `json:"progressDetail,omitempty"`
 	Stylesheet           string `json:"stylesheet,omitempty"`

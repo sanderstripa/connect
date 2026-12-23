@@ -20,6 +20,7 @@ for(const img of document.querySelectorAll('.ribbon,.progress-ribbon')){
  img.addEventListener('load',normalize);new ResizeObserver(normalize).observe(img);if(img.complete)normalize();
 }
 if(!config.chrome){text.ru.error='Не удалось завершить действие. Ваши настройки сохраняются.';text.en.error='Could not complete the operation. Your settings are preserved.';text.ru.removeDescription='Ваши настройки и пользовательские данные сохранятся. Закройте приложение перед удалением.';text.en.removeDescription='Your settings and user data will be kept. Close the application before uninstalling.'}
+if(config.wipeOnUninstall){text.ru.removeDescription='Все данные Aruni, включая профили, историю, закладки, пароли и ключи VPN, будут удалены безвозвратно.';text.en.removeDescription='All Aruni data, including profiles, history, bookmarks, passwords and VPN keys, will be permanently deleted.';text.ru.error='Не удалось завершить удаление Aruni.';text.en.error='Aruni removal could not finish.';}
 document.title=config.name;document.querySelectorAll('[data-product-name]').forEach(e=>e.textContent=config.name);
 for(const t of Object.values(text))for(const k of ['removed','launch','error','removeDescription','launchError'])t[k]=t[k].replaceAll('CONNECT',config.name);
 

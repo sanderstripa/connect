@@ -11,6 +11,7 @@
   "chrome": false,
   "guided": true,
   "guidedUninstall": true,
+  "wipeOnUninstall": true,
   "showVersion": true,
   "progressDetail": true,
   "stylesheet": "aruni-theme.css",

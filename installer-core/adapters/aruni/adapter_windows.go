@@ -7,6 +7,7 @@ import (
 	"connect-installer.local/core/products"
 	"embed"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,15 @@ const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\AruniC
 const productKey = `Software\AruniChromium`
 
 func (a *Adapter) AfterRemoval() error {
+	roaming := os.Getenv("APPDATA")
+	if roaming != "" {
+		for _, dir := range wipeViewCaches(roaming) {
+			_ = wipeTree(dir, roaming)
+		}
+	}
+	if err := wipeTree(a.dir, filepath.Dir(a.dir)); err != nil {
+		log.Printf("aruni uninstall: install folder cleanup: %v", err)
+	}
 	return core.CleanupUninstaller(a.dir, uninstallerName)
 }
 
@@ -241,23 +251,79 @@ func (a *Adapter) Remove() error {
 	if isProfilePath(dir, localAppData()) {
 		return fmt.Errorf("the browser profile cannot be used as an installation folder")
 	}
-	if err = core.CheckClosed(filepath.Join(dir, executableName)); err != nil {
-		return err
+	for _, name := range []string{executableName, "aruni-settings.exe", "chrome_proxy.exe", `vpn\native-host\AruniVpnHost.exe`, `vpn\native-host\xray\xray.exe`, `vpn\native-host\sudoku\sudoku.exe`} {
+		if err = core.CheckClosed(filepath.Join(dir, name)); err != nil {
+			return err
+		}
 	}
 	a.setProgress(20, "remove")
 	if err := core.RemoveOwned(dir, payloadProduct, executableName); err != nil {
+		log.Printf("aruni uninstall: owned files: %v", err)
+		scheduleDelete(dir)
+	}
+	a.setProgress(45, "remove")
+	local, roaming := localAppData(), os.Getenv("APPDATA")
+	if err := wipeKnownTrees(dir, local, roaming); err != nil {
 		return err
 	}
 	a.setProgress(70, "shortcuts")
 	_ = os.Remove(filepath.Join(dir, "Uninstall AruniChromium.exe"))
 	if err = a.shortcuts(dir, filepath.Join(dir, executableName), filepath.Join(dir, "ui", "aruni-icon.ico"), false, false); err != nil {
-		return err
+		log.Printf("aruni uninstall: shortcuts: %v", err)
 	}
 	_ = removeLegacyShortcuts()
-	script := `foreach($p in @('HKCU:\Software\Classes\AruniChromium.Url','HKCU:\Software\AruniChromium\Capabilities','HKCU:\` + uninstallKey + `')){if(Test-Path -LiteralPath $p){Remove-Item -LiteralPath $p -Recurse}};Remove-ItemProperty -LiteralPath 'HKCU:\Software\RegisteredApplications' -Name 'AruniChromium' -ErrorAction SilentlyContinue;Remove-ItemProperty -LiteralPath 'HKCU:\Software\AruniChromium' -Name 'InstallDir' -ErrorAction SilentlyContinue;`
-	if err := core.PowerShell(script); err != nil {
+	_ = removeOwnedShortcuts(dir)
+	if err := wipeRegistry(); err != nil {
 		return err
 	}
 	a.setProgress(100, "done")
 	return nil
+}
+
+func wipeRegistry() error {
+	for _, key := range wipeRegistryKeys() {
+		if err := registry.DeleteKey(registry.CURRENT_USER, key); err != nil && err != registry.ErrNotExist {
+			// DeleteKey fails when subkeys remain; remove the tree.
+			if err = deleteRegistryTree(registry.CURRENT_USER, key); err != nil && err != registry.ErrNotExist {
+				log.Printf("aruni uninstall: registry %s: %v", key, err)
+			}
+		}
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\RegisteredApplications`, registry.SET_VALUE)
+	if err == registry.ErrNotExist {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	for _, name := range wipeRegisteredApps() {
+		if err := k.DeleteValue(name); err != nil && err != registry.ErrNotExist {
+			log.Printf("aruni uninstall: RegisteredApplications %s: %v", name, err)
+		}
+	}
+	return nil
+}
+
+func deleteRegistryTree(root registry.Key, path string) error {
+	k, err := registry.OpenKey(root, path, registry.ENUMERATE_SUB_KEYS|registry.QUERY_VALUE)
+	if err != nil {
+		return err
+	}
+	names, err := k.ReadSubKeyNames(-1)
+	k.Close()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := deleteRegistryTree(root, path+`\`+name); err != nil && err != registry.ErrNotExist {
+			return err
+		}
+	}
+	return registry.DeleteKey(root, path)
+}
+
+func removeOwnedShortcuts(root string) error {
+	script := `$roots=@('DesktopDirectory','StartMenu','Programs','Startup')|ForEach-Object{[Environment]::GetFolderPath($_)};$appData=[Environment]::GetFolderPath('ApplicationData');if($appData){$roots+=Join-Path $appData 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'};$shell=New-Object -ComObject WScript.Shell;$targets=@(` + core.QuotePS(filepath.Join(root, executableName)) + `,` + core.QuotePS(filepath.Join(root, "chrome_proxy.exe")) + `);foreach($folder in ($roots|Where-Object{$_}|Select-Object -Unique)){if(!(Test-Path -LiteralPath $folder -PathType Container)){continue};foreach($relative in @('','Aruni Preview','AruniChromium','Aruni','Sonect','Soulu')){$parent=if($relative){Join-Path $folder $relative}else{$folder};if(!(Test-Path -LiteralPath $parent -PathType Container)){continue};foreach($link in Get-ChildItem -LiteralPath $parent -Force -File -Filter '*.lnk'){if($targets -contains $shell.CreateShortcut($link.FullName).TargetPath){Remove-Item -LiteralPath $link.FullName -Force}};if($relative -and @(Get-ChildItem -LiteralPath $parent -Force).Count -eq 0){Remove-Item -LiteralPath $parent -Force}}}`
+	return core.PowerShell(script)
 }

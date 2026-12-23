@@ -84,6 +84,7 @@ try{
  assert.equal(await aruniRemovalPage.locator('#settingsButton').isVisible(),false);
  assert.equal(await aruniRemovalPage.locator('h1[data-product-name]').first().textContent(),'Aruni');
  assert.equal(await aruniRemovalPage.locator('#version').textContent(),'Версия 1.1.0 Preview');
+ assert((await aruniRemovalPage.locator('#removeDescription').textContent()).includes('безвозвратно'));
  await aruniRemovalPage.screenshot({path:path.join(out,'aruni-uninstall-welcome.png')});
  await aruniRemovalPage.locator('#primary').click();await aruniRemovalPage.locator('#finish').waitFor({state:'visible'});
  assert.equal(await aruniRemovalPage.locator('#launchRow').isVisible(),false);
