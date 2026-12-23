@@ -18,7 +18,7 @@ import (
 
 // Cleanup only a named uninstaller and the now-empty containing folder.
 func CleanupUninstaller(root, name string) error {
-	allowed := map[string]bool{"Uninstall.exe": true, "Screencast-Uninstall.exe": true, "Uninstall Soulu.exe": true}
+	allowed := map[string]bool{"Uninstall.exe": true, "Screencast-Uninstall.exe": true, "Uninstall Soulu.exe": true, "Uninstall Aruni.exe": true}
 	if !allowed[name] {
 		return fmt.Errorf("unknown uninstaller")
 	}
@@ -189,6 +189,188 @@ func Unpack(raw []byte, root, product, executable string, progress func(int)) er
 			return e
 		}
 		progress(20 + (i+1)*55/len(m.Files))
+	}
+	if old, e := os.ReadFile(filepath.Join(root, ManifestName)); e == nil {
+		var previous FileManifest
+		if json.Unmarshal(old, &previous) == nil && previous.Product == product {
+			for _, name := range previous.Files {
+				if !seen[strings.ToLower(filepath.Clean(filepath.FromSlash(name)))] {
+					if _, e := OwnedPath(root, name); e != nil {
+						rollback()
+						return e
+					}
+					m.Files = append(m.Files, name)
+				}
+			}
+		}
+	}
+	blob, _ := json.MarshalIndent(m, "", "  ")
+	if err = AtomicWrite(filepath.Join(root, ManifestName), blob); err != nil {
+		rollback()
+		return err
+	}
+	return nil
+}
+
+// UnpackPrepared extracts a verified archive into an empty staging directory
+// without touching an existing installation. Used by Aruni's own updater.
+func UnpackPrepared(raw []byte, stage, product, executable string) error {
+	if _, err := ValidateDir(stage); err != nil {
+		return err
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	var size uint64
+	found := false
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("archive contains link")
+		}
+		key := strings.ToLower(filepath.Clean(filepath.FromSlash(f.Name)))
+		if seen[key] || key == ManifestName {
+			return fmt.Errorf("duplicate or reserved payload path")
+		}
+		seen[key] = true
+		if strings.EqualFold(filepath.Base(f.Name), executable) && !strings.Contains(f.Name, "/") && !strings.Contains(f.Name, `\`) {
+			found = true
+		}
+		target, e := OwnedPath(stage, f.Name)
+		if e != nil {
+			return e
+		}
+		size += f.UncompressedSize64
+		if size > 4<<30 {
+			return fmt.Errorf("payload size exceeds limit")
+		}
+		if e = os.MkdirAll(filepath.Dir(target), 0755); e != nil {
+			return e
+		}
+		in, e := f.Open()
+		if e != nil {
+			return e
+		}
+		out, e := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if e != nil {
+			in.Close()
+			return e
+		}
+		_, e = io.Copy(out, in)
+		ce := out.Close()
+		in.Close()
+		if e != nil {
+			return e
+		}
+		if ce != nil {
+			return ce
+		}
+	}
+	if !found && !seen[strings.ToLower(executable)] {
+		return fmt.Errorf("application missing from archive")
+	}
+	_ = product
+	return nil
+}
+
+// ApplyPrepared installs files listed by the staged Chromium runtime manifest.
+func ApplyPrepared(stage, root, product, executable string, progress func(int)) error {
+	if _, err := ValidateDir(root); err != nil {
+		return err
+	}
+	if _, err := ValidateDir(stage); err != nil {
+		return err
+	}
+	manifest, err := OwnedPath(stage, "chromium-runtime-manifest.json")
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		return err
+	}
+	var runtime struct {
+		Files []struct {
+			Path string `json:"path"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(raw, &runtime); err != nil {
+		return err
+	}
+	m := FileManifest{Product: product, Files: []string{"chromium-runtime-manifest.json"}}
+	seen := map[string]bool{"chromium-runtime-manifest.json": true}
+	for _, file := range runtime.Files {
+		key := strings.ToLower(filepath.Clean(filepath.FromSlash(file.Path)))
+		if seen[key] || key == ManifestName {
+			return fmt.Errorf("duplicate or reserved payload path")
+		}
+		if _, err := OwnedPath(stage, file.Path); err != nil {
+			return err
+		}
+		seen[key] = true
+		m.Files = append(m.Files, file.Path)
+	}
+	if !seen[strings.ToLower(executable)] {
+		return fmt.Errorf("application missing from archive")
+	}
+	for _, name := range m.Files {
+		p, e := OwnedPath(root, name)
+		if e != nil {
+			return e
+		}
+		if e = CheckClosed(p); e != nil {
+			return e
+		}
+	}
+	if err = os.MkdirAll(root, 0755); err != nil {
+		return err
+	}
+	type backup struct {
+		path   string
+		data   []byte
+		exists bool
+	}
+	backups := []backup{}
+	rollback := func() {
+		for i := len(backups) - 1; i >= 0; i-- {
+			b := backups[i]
+			if b.exists {
+				AtomicWrite(b.path, b.data)
+			} else {
+				os.Remove(b.path)
+			}
+		}
+	}
+	for i, name := range m.Files {
+		path, e := OwnedPath(root, name)
+		if e != nil {
+			rollback()
+			return e
+		}
+		old, e := os.ReadFile(path)
+		if e != nil && !os.IsNotExist(e) {
+			rollback()
+			return e
+		}
+		backups = append(backups, backup{path: path, data: old, exists: e == nil})
+		data, e := os.ReadFile(filepath.Join(stage, filepath.FromSlash(name)))
+		if e == nil {
+			e = os.MkdirAll(filepath.Dir(path), 0755)
+		}
+		if e == nil {
+			e = AtomicWrite(path, data)
+		}
+		if e != nil {
+			rollback()
+			return e
+		}
+		if progress != nil {
+			progress(20 + (i+1)*55/len(m.Files))
+		}
 	}
 	if old, e := os.ReadFile(filepath.Join(root, ManifestName)); e == nil {
 		var previous FileManifest

@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -55,6 +56,13 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			raw, _ := assets.ReadFile("web/index.html")
 			cfg, _ := json.Marshal(h.config)
 			html := strings.NewReplacer("__TOKEN__", h.token, "__MODE__", fmt.Sprint(h.uninstall), "__CONFIG__", strings.ReplaceAll(string(cfg), "<", `\u003c`)).Replace(string(raw))
+			if sheet := h.config.Stylesheet; sheet != "" {
+				if sheet != "aruni-theme.css" {
+					http.Error(w, "unknown stylesheet", 500)
+					return
+				}
+				html = strings.Replace(html, "</head>", `<link rel="stylesheet" href="`+sheet+`"></head>`, 1)
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, html)
 			return
@@ -159,7 +167,7 @@ func windowsAppTheme() string {
 }
 
 func Run(config Config, adapter Adapter) error {
-	if config.ID == "connect" {
+	if config.Guided {
 		config.SystemTheme = windowsAppTheme()
 	}
 	token := make([]byte, 32)
@@ -176,7 +184,13 @@ func Run(config Config, adapter Adapter) error {
 	if len(config.Icon) > 0 {
 		icon = config.Icon
 	}
-	h.app = application.New(application.Options{Name: config.Name + " Setup", Icon: icon, Windows: application.WindowsOptions{WebviewUserDataPath: os.Getenv("WEBVIEW2_USER_DATA_FOLDER"), AdditionalBrowserArgs: strings.Fields(os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"))}, Assets: application.AssetOptions{Handler: h}, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.sanderstripa.installer." + config.ID, ExitCode: 0}})
+	webviewDataPath := os.Getenv("WEBVIEW2_USER_DATA_FOLDER")
+	if webviewDataPath == "" && config.WebviewUserData != "" {
+		if roaming := os.Getenv("APPDATA"); roaming != "" {
+			webviewDataPath = filepath.Join(roaming, config.WebviewUserData)
+		}
+	}
+	h.app = application.New(application.Options{Name: config.Name + " Setup", Icon: icon, Windows: application.WindowsOptions{WebviewUserDataPath: webviewDataPath, AdditionalBrowserArgs: strings.Fields(os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"))}, Assets: application.AssetOptions{Handler: h}, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.sanderstripa.installer." + config.ID, ExitCode: 0}})
 	window := h.app.Window.NewWithOptions(application.WebviewWindowOptions{Title: config.Name, Width: 840, Height: 540, MinWidth: 840, MinHeight: 540, MaxWidth: 840, MaxHeight: 540, DisableResize: true, Frameless: true, BackgroundColour: application.NewRGB(242, 240, 235)})
 	if os.Getenv("CONNECT_INSTALLER_WINDOW_PROBE") == "1" {
 		window.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {

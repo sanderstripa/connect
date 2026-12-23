@@ -85,7 +85,7 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 		}
 
 	}
-	regRoot, key := registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall\`+map[string]string{"connect": "ConnectApp", "screenshot": "Screenshot", "screencast": "Screencast", "torrent": "Torrent", "soulu": "Soulu"}[id]
+	regRoot, key := registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall\`+map[string]string{"connect": "ConnectApp", "screenshot": "Screenshot", "screencast": "Screencast", "torrent": "Torrent", "soulu": "Soulu", "aruni": "AruniChromium"}[id]
 	if id == "connect" {
 		regRoot = registry.LOCAL_MACHINE
 	}
@@ -111,6 +111,8 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 		profile = filepath.Join(os.Getenv("LOCALAPPDATA"), "Torrent", "settings.txt")
 	case "soulu":
 		profile = filepath.Join(os.Getenv("LOCALAPPDATA"), "Soulu", "User Data", "installer-ci-sentinel.txt")
+	case "aruni":
+		profile = filepath.Join(os.Getenv("LOCALAPPDATA"), "Aruni", "User Data", "installer-ci-sentinel.txt")
 	case "screencast":
 		profile = filepath.Join(root, "models", "user-owned-model-sentinel.bin")
 	}
@@ -142,6 +144,12 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 		sentinelProfile := append([]byte(nil), payload...)
 		defer func() {
 			got, err := os.ReadFile(profile)
+			if id == "aruni" {
+				if !os.IsNotExist(err) {
+					t.Error("uninstall kept the Aruni profile", err)
+				}
+				return
+			}
 			if err != nil || !bytes.Equal(got, sentinelProfile) {
 				t.Error("profile/model changed during lifecycle", err)
 			}
@@ -222,6 +230,11 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 	}
 	if data, e := os.ReadFile(foreign); e != nil || !bytes.Equal(data, sentinel) {
 		t.Fatal("update lost a user file", e)
+	}
+	if id == "aruni" && profile != "" {
+		if _, err := os.Stat(profile); err != nil {
+			t.Fatal("upgrade removed the Aruni profile", err)
+		}
 	}
 	if err = updater.Remove(); err != nil {
 		t.Fatalf("uninstall: %v", err)
