@@ -29,8 +29,14 @@ func (a *Adapter) AfterRemoval() error {
 type Adapter struct {
 	dir         string
 	progress    atomic.Int32
+	stage       atomic.Value
 	installed   bool
 	updateStage string
+}
+
+func (a *Adapter) setProgress(percent int, stage string) {
+	a.progress.Store(int32(percent))
+	a.stage.Store(stage)
 }
 
 func previousInstallDir() string {
@@ -59,7 +65,16 @@ func New() *Adapter {
 func (a *Adapter) Config() core.Config {
 	return products.Configure("aruni", a.dir, assets)
 }
-func (a *Adapter) Progress() core.Progress            { return core.Progress{Percent: int(a.progress.Load())} }
+func aruniDisplayName() string {
+	if name := products.Configure("aruni", "", nil).DisplayName; name != "" {
+		return name
+	}
+	return displayName
+}
+func (a *Adapter) Progress() core.Progress {
+	stage, _ := a.stage.Load().(string)
+	return core.Progress{Percent: int(a.progress.Load()), Stage: stage}
+}
 func (a *Adapter) Action(string, []byte) (any, error) { return nil, fmt.Errorf("unknown action") }
 func (a *Adapter) Open() error {
 	if !a.installed {
@@ -83,7 +98,7 @@ func setReg(path string, values map[string]string) error {
 }
 
 func (a *Adapter) Install(o core.Options) error {
-	a.progress.Store(0)
+	a.setProgress(0, "prepare")
 	dir, err := core.ValidateDir(o.Path)
 	if err != nil {
 		return err
@@ -112,8 +127,8 @@ func (a *Adapter) Install(o core.Options) error {
 	if err = verifyRuntime(raw, a.updateStage); err != nil {
 		return err
 	}
-	a.progress.Store(15)
-	progress := func(p int) { a.progress.Store(int32(p)) }
+	a.setProgress(15, "verify")
+	progress := func(p int) { a.setProgress(p, "copy") }
 	if a.updateStage == "" {
 		err = core.Unpack(raw, dir, payloadProduct, executableName, progress)
 	} else {
@@ -122,9 +137,11 @@ func (a *Adapter) Install(o core.Options) error {
 	if err != nil {
 		return err
 	}
+	a.setProgress(80, "sandbox")
 	if err = core.PowerShell(`& icacls.exe ` + core.QuotePS(dir) + ` /grant '*S-1-15-2-1:(OI)(CI)(RX)' '*S-1-15-2-2:(OI)(CI)(RX)' | Out-Null; if($LASTEXITCODE -ne 0){throw 'icacls failed'}`); err != nil {
 		return fmt.Errorf("grant sandbox read access: %w", err)
 	}
+	a.setProgress(86, "migrate")
 	if err = migrateLegacyProfiles(localAppData()); err != nil {
 		return err
 	}
@@ -155,7 +172,7 @@ func (a *Adapter) Install(o core.Options) error {
 		}
 	}
 	if err = setReg(uninstallKey, map[string]string{
-		"DisplayName":     displayName,
+		"DisplayName":     aruniDisplayName(),
 		"DisplayVersion":  products.Version("aruni"),
 		"Publisher":       "Aruni",
 		"InstallLocation": dir,
@@ -179,9 +196,10 @@ func (a *Adapter) Install(o core.Options) error {
 			return err
 		}
 	}
+	a.setProgress(94, "register")
 	a.dir = dir
 	a.installed = true
-	a.progress.Store(100)
+	a.setProgress(100, "done")
 	return nil
 }
 
@@ -226,9 +244,11 @@ func (a *Adapter) Remove() error {
 	if err = core.CheckClosed(filepath.Join(dir, executableName)); err != nil {
 		return err
 	}
+	a.setProgress(20, "remove")
 	if err := core.RemoveOwned(dir, payloadProduct, executableName); err != nil {
 		return err
 	}
+	a.setProgress(70, "shortcuts")
 	_ = os.Remove(filepath.Join(dir, "Uninstall AruniChromium.exe"))
 	if err = a.shortcuts(dir, filepath.Join(dir, executableName), filepath.Join(dir, "ui", "aruni-icon.ico"), false, false); err != nil {
 		return err
@@ -238,6 +258,6 @@ func (a *Adapter) Remove() error {
 	if err := core.PowerShell(script); err != nil {
 		return err
 	}
-	a.progress.Store(100)
+	a.setProgress(100, "done")
 	return nil
 }

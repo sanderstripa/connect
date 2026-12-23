@@ -56,6 +56,13 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			raw, _ := assets.ReadFile("web/index.html")
 			cfg, _ := json.Marshal(h.config)
 			html := strings.NewReplacer("__TOKEN__", h.token, "__MODE__", fmt.Sprint(h.uninstall), "__CONFIG__", strings.ReplaceAll(string(cfg), "<", `\u003c`)).Replace(string(raw))
+			if sheet := h.config.Stylesheet; sheet != "" {
+				if sheet != "aruni-theme.css" {
+					http.Error(w, "unknown stylesheet", 500)
+					return
+				}
+				html = strings.Replace(html, "</head>", `<link rel="stylesheet" href="`+sheet+`"></head>`, 1)
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, html)
 			return

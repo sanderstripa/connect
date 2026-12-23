@@ -8,6 +8,11 @@ param(
 )
 $ErrorActionPreference='Stop'
 if($Version -notmatch '^\d+\.\d+\.\d+([+-][A-Za-z0-9.-]+)?$'){throw 'Invalid product version'}
+if($Product -eq 'aruni'){
+ foreach($required in @('core/web/assets/Inter.ttf','core/web/aruni-theme.css')){
+  if(!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $required))){throw "Aruni installer is missing $required"}
+ }
+}
 $payload=(Resolve-Path -LiteralPath $PayloadPath).Path
 $output=[IO.Path]::GetFullPath($OutFile)
 $adapter=Join-Path $PSScriptRoot "adapters/$Product"

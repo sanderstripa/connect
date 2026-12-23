@@ -7,11 +7,17 @@ type Config struct {
 	Icon                 []byte `json:"-"`
 	ID                   string `json:"id"`
 	Name                 string `json:"name"`
+	DisplayName          string `json:"displayName,omitempty"`
 	Version              string `json:"version"`
+	VersionSuffix        string `json:"versionSuffix,omitempty"`
 	Path                 string `json:"path"`
 	SystemTheme          string `json:"systemTheme,omitempty"`
 	Chrome               bool   `json:"chrome"`
 	Guided               bool   `json:"guided,omitempty"`
+	GuidedUninstall      bool   `json:"guidedUninstall,omitempty"`
+	ShowVersion          bool   `json:"showVersion,omitempty"`
+	ProgressDetail       bool   `json:"progressDetail,omitempty"`
+	Stylesheet           string `json:"stylesheet,omitempty"`
 	PostInstall          string `json:"postInstall,omitempty"`
 	WebviewUserData      string `json:"webviewUserData,omitempty"`
 	ChromiumDistribution string `json:"chromiumDistribution,omitempty"`

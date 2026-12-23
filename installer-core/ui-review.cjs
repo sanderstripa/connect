@@ -1,15 +1,15 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const base=__dirname,out=path.resolve(process.env.INSTALLER_REVIEW_DIR||path.join(__dirname,'../gallery'));fs.mkdirSync(out,{recursive:true});
-const products={vpn:{id:'connect',name:'CONNECT VPN',version:'0.2.6',chrome:true},screenshot:{id:'screenshot',name:'Screenshot',version:'0.7.1',postInstall:'hotkey'},screencast:{id:'screencast',name:'Screencast',version:'0.4.1'},torrent:{id:'torrent',name:'Torrent',version:'0.2.9'},soulu:{id:'soulu',name:'Soulu',version:'1.0.60-beta'},aruni:{id:'aruni',name:'Aruni Preview',version:'1.1.0'}};
+const products={vpn:{id:'connect',name:'CONNECT VPN',version:'0.2.6',chrome:true},screenshot:{id:'screenshot',name:'Screenshot',version:'0.7.1',postInstall:'hotkey'},screencast:{id:'screencast',name:'Screencast',version:'0.4.1'},torrent:{id:'torrent',name:'Torrent',version:'0.2.9'},soulu:{id:'soulu',name:'Soulu',version:'1.0.60-beta'},aruni:{id:'aruni',name:'Aruni',version:'1.1.0'}};
 for(const [id,p]of Object.entries(products)){Object.assign(p,JSON.parse(fs.readFileSync(path.join(base,'products',(id==='vpn'?'connect':id)+'.json'),'utf8')))}
 const server=http.createServer((req,res)=>{
  const [id,...parts]=req.url.split('/').filter(Boolean);if(!products[id]){res.writeHead(404).end();return}
  const config={...products[id],path:'C:\\Programs\\'+products[id].name};let name=parts.join('/');const uninstall=name==='uninstall';if(uninstall)name='';
- if(!name){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(fs.readFileSync(base+'/core/web/index.html','utf8').replaceAll('__TOKEN__','review').replaceAll('__MODE__',String(uninstall)).replaceAll('__CONFIG__',JSON.stringify(config)))}
+ if(!name){res.setHeader('Content-Type','text/html;charset=utf-8');let html=fs.readFileSync(base+'/core/web/index.html','utf8').replaceAll('__TOKEN__','review').replaceAll('__MODE__',String(uninstall)).replaceAll('__CONFIG__',JSON.stringify(config));if(config.stylesheet)html=html.replace('</head>',`<link rel="stylesheet" href="${config.stylesheet}"></head>`);return res.end(html)}
  let file=path.join(base,'core/web',name);if(name==='assets/mobius.png'&&id!=='vpn')file=path.join(base,'adapters',id,'ribbon.png');
  if(name==='wails/runtime.js'){res.setHeader('Content-Type','text/javascript');return res.end('')}
- if(!fs.existsSync(file)){res.writeHead(404).end();return};res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.png')?'image/png':'application/octet-stream');res.end(fs.readFileSync(file));
+ if(!fs.existsSync(file)){res.writeHead(404).end();return};res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.png')?'image/png':name.endsWith('.ttf')?'font/ttf':'application/octet-stream');res.end(fs.readFileSync(file));
 });
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;let browser;const results=[],acceptPositions=[];
 try{
@@ -20,10 +20,15 @@ try{
   let calls=[],actions=[],cancel=false,fail=false;
   await page.route('**/api/**',async route=>{const action=route.request().url().split('/api/')[1];actions.push(action);let body={ok:true};if(action==='folder')body=cancel?{path:'',cancelled:true}:{path:'C:\\Chosen folder\\'+config.name};if(action==='hotkey-current')body={vk:44,mod:0};if(action==='hotkey-save')body={relogin:true};if(action==='install'){calls.push(JSON.parse(route.request().postData()));if(fail)return route.fulfill({status:500,json:{error:'TEST disk error'}})}if(action==='progress')body={progress:35};return route.fulfill({status:200,json:body})});
   await page.goto(`http://127.0.0.1:${port}/${id}/`);await page.evaluate(()=>document.fonts.ready);assert.equal(await page.locator(guided?'#next':'#primary').textContent()!== '',true);
-  const font=await page.evaluate(()=>document.fonts.check('14px Montserrat')&&[...document.fonts].some(f=>f.family==='Montserrat'&&f.status==='loaded'));assert(font,'font not loaded');
+  const font=id==='aruni'
+   ? await page.evaluate(async()=>{await document.fonts.load('14px Inter');return document.fonts.check('14px Inter')&&[...document.fonts].some(f=>f.family==='Inter'&&f.status==='loaded')})
+   : await page.evaluate(()=>document.fonts.check('14px Montserrat')&&[...document.fonts].some(f=>f.family==='Montserrat'&&f.status==='loaded'));
+  assert(font,'font not loaded');
+  if(id==='aruni')assert.equal(await page.locator('h1[data-product-name]').first().textContent(),'Aruni');
   if(guided){
    assert.equal(await page.locator('#languageSelectValue').textContent(),'Русский');
-   assert.equal(await page.locator('#version').isVisible(),false);
+   assert.equal(await page.locator('#version').isVisible(),id==='aruni');
+   if(id==='aruni')assert.equal(await page.locator('#version').textContent(),'Версия 1.1.0 Preview');
    assert.equal(await page.locator('#languageStep').isVisible(),true);
    assert.equal(await page.locator('#accept').isVisible(),false);
    assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),'dark');
@@ -35,7 +40,7 @@ try{
    for(const theme of ['light','dark']){
     await page.emulateMedia({colorScheme:theme});await page.waitForFunction(t=>document.documentElement.dataset.theme===t,theme);
     const geometry=await page.evaluate(()=>{const a=document.querySelector('#languageSelect').getBoundingClientRect(),b=document.querySelector('.language-chevron').getBoundingClientRect(),c=document.querySelector('#languageChoices').getBoundingClientRect(),r=getComputedStyle(document.querySelector('#languageChoices')),o=getComputedStyle(document.querySelector('#languageOptionRu'));return {inset:a.right-b.right,below:c.top-a.bottom,w:c.width,trigger:a.width,radius:r.borderRadius,bg:r.backgroundColor,font:o.fontFamily,h:o.height}});
-    assert(geometry.inset>=14&&geometry.inset<=17);assert.equal(geometry.below,4);assert.equal(geometry.w,geometry.trigger);assert.equal(geometry.radius,'9px');assert.equal(geometry.h,'34px');assert(geometry.font.includes('Montserrat'));assert.equal(geometry.bg,theme==='light'?'rgb(252, 252, 253)':'rgb(17, 18, 21)');
+    assert(geometry.inset>=14&&geometry.inset<=17);assert.equal(geometry.below,4);assert.equal(geometry.w,geometry.trigger);assert.equal(geometry.radius,'9px');assert.equal(geometry.h,'34px');assert(geometry.font.includes(id==='aruni'?'Inter':'Montserrat'));assert.equal(geometry.bg,theme==='light'?'rgb(252, 252, 253)':'rgb(17, 18, 21)');
     await page.screenshot({path:path.join(out,id+'-ru-'+theme+'-language-open.png')});
    }
    await selector.press('Escape');assert.equal(await selector.getAttribute('aria-expanded'),'false');assert(await page.locator('#languageStep').isVisible());
@@ -64,7 +69,7 @@ try{
     await page.locator('#chromeSetup').click();await page.waitForFunction(()=>!document.getElementById('failure').hidden||document.getElementById('chromeNote').textContent.includes('Path copied'));}
   }
   const pages=[guided?'languageStep':'welcome','settings','installing','finish',...(config.postInstall?['hotkey','confirm']:[])];
-  for(const theme of ['light','dark'])for(const locale of ['ru','en'])for(const screen of pages){await page.emulateMedia({colorScheme:theme});await page.evaluate(({theme,locale,screen})=>{light=theme==='light';lang=locale;stage=screen;busy=screen==='installing';installed=true;render();document.getElementById('progress').value=35},{theme,locale,screen});assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),theme==='light'?'rgb(252, 252, 253)':'rgb(8, 9, 11)');if(screen!=='installing'){await page.locator('#close').hover();assert.equal(await page.locator('#close').evaluate(e=>getComputedStyle(e,'::before').borderRadius),'50%');await page.mouse.move(0,0)}if(guided&&screen==='settings'){const a=await page.locator('#accept').boundingBox(),b=await page.locator('#back').boundingBox();if(config.chrome){const h=await page.locator('#extensionHint').boundingBox();assert(h.y+h.height<a.y,'Chrome hint overlaps navigation')}assert.equal(a.y,b.y)}if(guided&&screen==='finish'){const done=await page.locator('#done').boundingBox(),footer=await page.locator('footer').boundingBox();assert(done.y+done.height<footer.y,'Completion action overlaps footer')};if(screen==='settings'&&!guided){acceptPositions.push({id,theme,locale,rect:await page.locator('#accept').boundingBox()})}await page.screenshot({path:path.join(out,`${id}-${locale}-${theme}-${screen}.png`)})}
+  for(const theme of ['light','dark'])for(const locale of ['ru','en'])for(const screen of pages){await page.emulateMedia({colorScheme:theme});await page.evaluate(({theme,locale,screen})=>{light=theme==='light';lang=locale;stage=screen;busy=screen==='installing';installed=true;window.progressStage=screen==='installing'?'copy':'';document.getElementById('progress').value=screen==='installing'?50:35;render()},{theme,locale,screen});if(id==='aruni'&&screen==='installing')assert((await page.locator('#status').textContent()).includes('50%'));assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),theme==='light'?'rgb(252, 252, 253)':'rgb(8, 9, 11)');if(screen!=='installing'){await page.locator('#close').hover();assert.equal(await page.locator('#close').evaluate(e=>getComputedStyle(e,'::before').borderRadius),'50%');await page.mouse.move(0,0)}if(guided&&screen==='settings'){const a=await page.locator('#accept').boundingBox(),b=await page.locator('#back').boundingBox();if(config.chrome){const h=await page.locator('#extensionHint').boundingBox();assert(h.y+h.height<a.y,'Chrome hint overlaps navigation')}assert.equal(a.y,b.y)}if(guided&&screen==='finish'){const done=await page.locator('#done').boundingBox(),footer=await page.locator('footer').boundingBox();assert(done.y+done.height<footer.y,'Completion action overlaps footer')};if(screen==='settings'&&!guided){acceptPositions.push({id,theme,locale,rect:await page.locator('#accept').boundingBox()})}await page.screenshot({path:path.join(out,`${id}-${locale}-${theme}-${screen}.png`)})}
   if(guided){await page.locator('#launch').uncheck();await page.locator('#done').click();await page.waitForFunction(()=>!busy);assert(actions.includes('close'));assert(!actions.includes('open'));await page.locator('#launch').check();await page.locator('#done').click();await page.waitForFunction(()=>!busy);assert(actions.includes('open'));assert.deepEqual(errors,[])}
   const metrics=await page.evaluate(()=>Object.fromEntries(['primary','path','browse','done','version'].map(id=>{const e=document.getElementById(id),s=getComputedStyle(e);return[id,{font:s.fontFamily,fontSize:s.fontSize,cursor:s.cursor}]})));assert.equal(metrics.path.cursor,'text');assert.equal(metrics.browse.cursor,'pointer');
   assert.deepEqual(errors,[]);results.push({id,font,protocol:true,errors,metrics});await context.close();
@@ -76,6 +81,9 @@ try{
  await aruniRemovalPage.route('**/api/**',async route=>route.fulfill({status:200,json:{ok:true,progress:50}}));
  await aruniRemovalPage.goto(`http://127.0.0.1:${port}/aruni/uninstall`);await aruniRemovalPage.evaluate(()=>document.fonts.ready);
  assert.equal(await aruniRemovalPage.locator('#primary').textContent()!=='',true);
+ assert.equal(await aruniRemovalPage.locator('#settingsButton').isVisible(),false);
+ assert.equal(await aruniRemovalPage.locator('h1[data-product-name]').first().textContent(),'Aruni');
+ assert.equal(await aruniRemovalPage.locator('#version').textContent(),'Версия 1.1.0 Preview');
  await aruniRemovalPage.screenshot({path:path.join(out,'aruni-uninstall-welcome.png')});
  await aruniRemovalPage.locator('#primary').click();await aruniRemovalPage.locator('#finish').waitFor({state:'visible'});
  assert.equal(await aruniRemovalPage.locator('#launchRow').isVisible(),false);
