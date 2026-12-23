@@ -85,7 +85,7 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 		}
 
 	}
-	regRoot, key := registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall\`+map[string]string{"connect": "ConnectApp", "screenshot": "Screenshot", "screencast": "Screencast", "torrent": "Torrent", "soulu": "Soulu"}[id]
+	regRoot, key := registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall\`+map[string]string{"connect": "ConnectApp", "screenshot": "Screenshot", "screencast": "Screencast", "torrent": "Torrent", "soulu": "Soulu", "aruni": "AruniChromium"}[id]
 	if id == "connect" {
 		regRoot = registry.LOCAL_MACHINE
 	}
@@ -111,6 +111,8 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 		profile = filepath.Join(os.Getenv("LOCALAPPDATA"), "Torrent", "settings.txt")
 	case "soulu":
 		profile = filepath.Join(os.Getenv("LOCALAPPDATA"), "Soulu", "User Data", "installer-ci-sentinel.txt")
+	case "aruni":
+		profile = filepath.Join(os.Getenv("LOCALAPPDATA"), "Aruni", "User Data", "installer-ci-sentinel.txt")
 	case "screencast":
 		profile = filepath.Join(root, "models", "user-owned-model-sentinel.bin")
 	}

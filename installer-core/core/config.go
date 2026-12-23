@@ -4,16 +4,19 @@ import "io/fs"
 
 // Config describes presentation and capabilities, independently of installation code.
 type Config struct {
-	Icon         []byte `json:"-"`
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Version      string `json:"version"`
-	Path         string `json:"path"`
-	SystemTheme  string `json:"systemTheme,omitempty"`
-	Chrome       bool   `json:"chrome"`
-	PostInstall  string `json:"postInstall,omitempty"`
-	Ribbon       fs.FS  `json:"-"`
-	RibbonBounds []int  `json:"ribbonBounds,omitempty"`
+	Icon                 []byte `json:"-"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	Version              string `json:"version"`
+	Path                 string `json:"path"`
+	SystemTheme          string `json:"systemTheme,omitempty"`
+	Chrome               bool   `json:"chrome"`
+	Guided               bool   `json:"guided,omitempty"`
+	PostInstall          string `json:"postInstall,omitempty"`
+	WebviewUserData      string `json:"webviewUserData,omitempty"`
+	ChromiumDistribution string `json:"chromiumDistribution,omitempty"`
+	Ribbon               fs.FS  `json:"-"`
+	RibbonBounds         []int  `json:"ribbonBounds,omitempty"`
 }
 type Options struct {
 	Desktop   bool   `json:"desktop"`

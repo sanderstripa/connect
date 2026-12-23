@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 let lang=navigator.language.startsWith('ru')?'ru':'en', light=true, stage='welcome', busy=false, installed=false, chromeReady=false;
 const uninstall=window.uninstallMode===true, config=window.setupConfig;
-const guidedProduct=config.id==='connect', guided=guidedProduct&&!uninstall;
+const guidedProduct=config.guided===true, guided=guidedProduct&&!uninstall;
 document.documentElement.dataset.product=config.id;
 const systemTheme=window.matchMedia('(prefers-color-scheme: dark)');
 if(guidedProduct){lang='ru';light=config.systemTheme?config.systemTheme==='light':!systemTheme.matches;}

@@ -22,3 +22,18 @@ func TestVPNWindowUsesProductIcon(t *testing.T) {
 		t.Fatal("VPN icon leaked to another product")
 	}
 }
+
+func TestGuidedFlowIsDeclaredByProductConfig(t *testing.T) {
+	if !Configure("connect", "", nil).Guided {
+		t.Fatal("CONNECT VPN must keep the four-stage installer")
+	}
+	aruni := Configure("aruni", "", nil)
+	if !aruni.Guided || aruni.Chrome || aruni.Name != "Aruni Preview" || aruni.WebviewUserData != "Aruni Setup" {
+		t.Fatalf("unexpected Aruni product config: %+v", aruni)
+	}
+	for _, id := range []string{"screenshot", "screencast", "torrent", "soulu"} {
+		if Configure(id, "", nil).Guided {
+			t.Fatalf("%s unexpectedly enabled the four-stage installer", id)
+		}
+	}
+}

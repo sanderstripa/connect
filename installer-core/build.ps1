@@ -1,5 +1,5 @@
 param(
- [Parameter(Mandatory=$true)][ValidateSet('vpn','screenshot','screencast','torrent','soulu')][string]$Product,
+ [Parameter(Mandatory=$true)][ValidateSet('vpn','screenshot','screencast','torrent','soulu','aruni')][string]$Product,
  [Parameter(Mandatory=$true)][string]$PayloadPath,
  [Parameter(Mandatory=$true)][string]$Version,
  [Parameter(Mandatory=$true)][string]$OutFile,
