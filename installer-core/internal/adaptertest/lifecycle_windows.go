@@ -1,14 +1,15 @@
 //go:build windows
 
 // Package adaptertest exercises real Windows operations only on disposable GitHub runners.
+//
 package adaptertest
 
 import (
 	"bytes"
 	"connect-installer.local/core/core"
 	"connect-installer.local/core/installprefs"
-	"connect-installer.local/core/products"
 	"encoding/json"
+	"connect-installer.local/core/products"
 	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
@@ -45,7 +46,7 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 			if _, err := os.Stat(shortcut); err != nil {
 				t.Fatal("shortcut missing", shortcut, err)
 			}
-			script := "$w=New-Object -ComObject WScript.Shell; $w.CreateShortcut(" + psQuote(shortcut) + ").TargetPath"
+			script := "$w=New-Object -ComObject WScript.Shell; $w.CreateShortcut("+psQuote(shortcut)+").TargetPath"
 			got, e := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
 			// WScript resolves DOS 8.3 paths to long paths; compare file identity.
 			actual, actualErr := os.Stat(strings.TrimSpace(string(got)))
@@ -196,12 +197,10 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 	var pinned, otherPinned string
 	if id == "connect" {
 		pins := filepath.Join(os.Getenv("APPDATA"), `Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`)
-		if err = os.MkdirAll(pins, 0755); err != nil {
-			t.Fatal(err)
-		}
+		if err = os.MkdirAll(pins, 0755); err != nil { t.Fatal(err) }
 		pinned = filepath.Join(pins, "Connect-CI-Pinned-Test.lnk")
 		otherPinned = filepath.Join(pins, "Connect-CI-Unrelated-Test.lnk")
-		t.Cleanup(func() { _ = os.Remove(pinned); _ = os.Remove(otherPinned) })
+		t.Cleanup(func(){ _ = os.Remove(pinned); _ = os.Remove(otherPinned) })
 		createShortcut(t, pinned, filepath.Join(root, executable), filepath.Join(root, executable)+",0")
 		createShortcut(t, otherPinned, filepath.Join(os.Getenv("WINDIR"), "System32", "notepad.exe"), "shell32.dll,0")
 	}
@@ -225,15 +224,9 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 			t.Fatalf("upgrade changed the user's autostart selection: %v", err)
 		}
 		iconPath := filepath.Join(root, "Connect-"+products.Version("connect")+".ico")
-		if got, e := os.ReadFile(iconPath); e != nil || !bytes.Equal(got, products.VPNIconICO()) {
-			t.Fatal("installed icon differs", e)
-		}
-		if got := shortcutIcon(t, pinned); !strings.EqualFold(got, iconPath+",0") {
-			t.Fatalf("pinned icon not updated: %q", got)
-		}
-		if got := shortcutIcon(t, otherPinned); !strings.EqualFold(got, "shell32.dll,0") {
-			t.Fatalf("unrelated pin changed: %q", got)
-		}
+		if got, e := os.ReadFile(iconPath); e != nil || !bytes.Equal(got, products.VPNIconICO()) { t.Fatal("installed icon differs", e) }
+		if got := shortcutIcon(t, pinned); !strings.EqualFold(got, iconPath+",0") { t.Fatalf("pinned icon not updated: %q", got) }
+		if got := shortcutIcon(t, otherPinned); !strings.EqualFold(got, "shell32.dll,0") { t.Fatalf("unrelated pin changed: %q", got) }
 	}
 	if data, e := os.ReadFile(foreign); e != nil || !bytes.Equal(data, sentinel) {
 		t.Fatal("update lost a user file", e)
@@ -261,20 +254,16 @@ func Lifecycle(t *testing.T, id, executable string, newAdapter func() core.Adapt
 	t.Log("real clean install, registered-path update, preserved user data and uninstall passed")
 }
 
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+func psQuote(s string) string { return "'"+strings.ReplaceAll(s, "'", "''")+"'" }
 func createShortcut(t *testing.T, path, target, icon string) {
 	t.Helper()
-	script := "$w=New-Object -ComObject WScript.Shell; $l=$w.CreateShortcut(" + psQuote(path) + "); $l.TargetPath=" + psQuote(target) + "; $l.IconLocation=" + psQuote(icon) + "; $l.Save()"
-	if out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput(); err != nil {
-		t.Fatalf("create pinned shortcut: %s: %v", out, err)
-	}
+	script := "$w=New-Object -ComObject WScript.Shell; $l=$w.CreateShortcut("+psQuote(path)+"); $l.TargetPath="+psQuote(target)+"; $l.IconLocation="+psQuote(icon)+"; $l.Save()"
+	if out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput(); err != nil { t.Fatalf("create pinned shortcut: %s: %v", out, err) }
 }
 func shortcutIcon(t *testing.T, path string) string {
 	t.Helper()
-	script := "$w=New-Object -ComObject WScript.Shell; $w.CreateShortcut(" + psQuote(path) + ").IconLocation"
+	script := "$w=New-Object -ComObject WScript.Shell; $w.CreateShortcut("+psQuote(path)+").IconLocation"
 	out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-	if err != nil {
-		t.Fatalf("read pinned shortcut: %s: %v", out, err)
-	}
+	if err != nil { t.Fatalf("read pinned shortcut: %s: %v", out, err) }
 	return strings.TrimSpace(string(out))
 }
