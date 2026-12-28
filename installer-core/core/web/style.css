@@ -135,3 +135,14 @@ html[data-guided=true] #settings #back:hover:not(:disabled){background:var(--hov
 html[data-guided=true] #finish #chromeGuide{margin-bottom:12px}
 html[data-guided=true] #finish:has(#chromeGuide:not([hidden])){padding-bottom:10px}
 html[data-guided=true] #finish:has(#chromeGuide:not([hidden])) #successCheck{margin-bottom:10px}
+
+/* Approved installer design: white + 5% of the original product ribbon. */
+:root[data-product="connect"][data-theme="light"] { --bg: #fafcfa; }
+html[data-product="connect"] #languageStep #languageEyebrow { display: none; }
+html[data-product="connect"] #languageStep .ribbon {
+  width: 860px; height: auto; top: -85px; left: 230px; right: auto;
+  transform: none !important;
+}
+html[data-product="connect"] .shell > header,
+html[data-product="connect"] .shell > footer { position: relative; z-index: 2; }
+html[data-product="connect"][data-theme="light"] .shell > footer { border-top-color: #dbdddf; }
