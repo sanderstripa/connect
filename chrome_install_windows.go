@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -140,4 +141,38 @@ func writeChromeFile(destination string, content []byte) error {
 		return err
 	}
 	return os.Rename(file.Name(), destination)
+}
+
+// ChromeExtensionInstalled checks the exact extension ID in Chrome profiles.
+// A prepared extension folder alone does not mean Chrome has loaded it.
+func (a *App) ChromeExtensionInstalled() (bool, error) {
+	if peer, err := contactVPNPeer("browser", "status", 500*time.Millisecond); err == nil && peer.ExtensionVersion != "" {
+		return true, nil
+	}
+	root := filepath.Join(os.Getenv("LOCALAPPDATA"), "Google", "Chrome", "User Data")
+	profiles, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, profile := range profiles {
+		if !profile.IsDir() {
+			continue
+		}
+		for _, name := range []string{"Secure Preferences", "Preferences"} {
+			raw, err := os.ReadFile(filepath.Join(root, profile.Name(), name))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				continue
+			}
+			if chromePreferencesContainsConnect(raw) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

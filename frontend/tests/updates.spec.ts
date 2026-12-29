@@ -29,6 +29,8 @@ test('updates show installed versions, preview releases, per-component updates a
  await page.getByRole('button',{name:'Обновление',exact:true}).click();
  await expect(page.getByRole('heading',{name:'ОБНОВЛЕНИЯ',exact:true})).toBeVisible();
  expect(await headerGeometry()).toEqual(header);
+ const chooseVersion=async (trigger:any, value:string)=>{await trigger.click();await page.getByRole('listbox').locator('[data-version="'+value+'"]').click()};
+ const versionTexts=async(trigger:any)=>{await trigger.click();const texts=await page.getByRole('listbox').getByRole('option').allTextContents();await page.keyboard.press('Escape');return texts};
  const refresh=page.getByRole('button',{name:'Проверить обновления',exact:true});
  await expect(refresh).toBeEnabled();
  await expect(page.getByRole('heading',{name:'У вас последняя версия'})).toBeVisible();
@@ -36,15 +38,15 @@ test('updates show installed versions, preview releases, per-component updates a
  const x=page.getByRole('article',{name:'Xray',exact:true});
  const app=page.getByRole('article',{name:'Connect VPN',exact:true});
  const select=x.getByRole('combobox');
- await expect(select).toHaveValue('v26.11.9');
- await expect(select).toContainText('v26.11.9 · установлена');
- await expect(select).not.toContainText('rc.2');
+ await expect(select).toContainText('v26.11.9');
+ expect((await versionTexts(select)).join(' ')).toContain('v26.11.9 · установлена');
+ expect((await versionTexts(select)).join(' ')).not.toContain('rc.2');
  await expect(x.getByText('Актуально',{exact:true})).toBeVisible();
  await expect(page.locator('.update-row')).toHaveCount(4);
  await expect(page.getByText('Актуально',{exact:true})).toHaveCount(4);
  const geo=page.getByRole('article',{name:'GeoIP / GeoSite',exact:true});
  await expect(geo.getByText('Актуально',{exact:true})).toBeVisible();
- await expect(geo.getByRole('combobox')).not.toContainText('202612172203');
+ expect((await versionTexts(geo.getByRole('combobox'))).join(' ')).not.toContain('202612172203');
  if(process.env.SUDOKU_PREVIEW_DIR){
   const capture=async (theme:'light'|'dark',state:'up-to-date'|'update-available')=>{
     await page.locator('html').evaluate((e,t)=>e.setAttribute('data-theme',t),theme);
@@ -57,18 +59,18 @@ test('updates show installed versions, preview releases, per-component updates a
   await capture('dark','up-to-date');
   updatesAvailable=true;await refresh.click();await expect(refresh).toBeEnabled();
   await expect(page.getByRole('heading',{name:'Доступны обновления'})).toBeVisible();
-  await app.getByRole('combobox').selectOption('v1.5.4');
+  await chooseVersion(app.getByRole('combobox'),'v1.5.4');
   await expect(app.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
   await capture('dark','update-available');
   await capture('light','update-available');
-  await app.getByRole('combobox').selectOption('1.5.3');
+  await chooseVersion(app.getByRole('combobox'),'1.5.3');
  }
 
  updatesAvailable=true;await refresh.click();await expect(refresh).toBeEnabled();
  await expect(page.getByRole('heading',{name:'Доступны обновления'})).toBeVisible();
- await expect(select).toHaveValue('v26.12.1');
- await expect(app.getByRole('combobox')).toHaveValue('v1.5.4');
- await expect(geo.getByRole('combobox')).toHaveValue('202612202203');
+ await expect(select).toContainText('v26.12.1');
+ await expect(app.getByRole('combobox')).toContainText('v1.5.4');
+ await expect(geo.getByRole('combobox')).toContainText('202612202203');
  await expect(x.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
  // The automatic catalog refresh may change the summary and scroll offset.
  // Compare the button's position inside its row across explicit selections.
@@ -77,19 +79,19 @@ test('updates show installed versions, preview releases, per-component updates a
   return {x:b.x-row.x,y:b.y-row.y,width:b.width,height:b.height};
  });
  const before=await buttonGeometry();
- await select.selectOption('v26.11.9');
+ await chooseVersion(select,'v26.11.9');
  await expect(x.getByText('Актуально',{exact:true})).toBeVisible();
- await select.selectOption('v26.12.1');
+ await chooseVersion(select,'v26.12.1');
  await expect(x.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
  expect(await buttonGeometry()).toEqual(before);
  expect(calls.filter(c=>c.method==='UpdateComponent')).toHaveLength(0);
  await x.getByRole('button',{name:'Обновить',exact:true}).click();
- await expect(select).toHaveValue('v26.12.1');
+ await expect(select).toContainText('v26.12.1');
  await expect(x.getByText('Актуально',{exact:true})).toBeVisible();
- await select.selectOption('v26.11.9');
+ await chooseVersion(select,'v26.11.9');
  await x.getByRole('button',{name:'Откат',exact:true}).click();
- await expect(select).toHaveValue('v26.12.1');
- await expect(select).toContainText('v26.11.9 · установлена');
+ await expect(select).toContainText('v26.12.1');
+ expect((await versionTexts(select)).join(' ')).toContain('v26.11.9 · установлена');
  const preview=page.getByRole('switch',{name:'Предварительные выпуски'});
  const checksBefore=calls.filter(c=>c.method==='GetUpdateStatus').length;
  await page.locator('.preview-row').click({position:{x:12,y:12}});
@@ -98,11 +100,11 @@ test('updates show installed versions, preview releases, per-component updates a
  expect(calls.filter(c=>c.method==='GetUpdateStatus')).toHaveLength(checksBefore);
  await preview.click();
  await expect(preview).toBeChecked();
- await expect(select).toContainText('v26.12.1-rc.2 · предварительная');
+ await expect(refresh).toBeEnabled();expect((await versionTexts(select)).join(' ')).toContain('v26.12.1-rc.2 · предварительная');
  await expect(refresh).toBeEnabled();
- expect(await select.locator('option').allTextContents()).toEqual(['v26.12.1','v26.12.1-rc.2 · предварительная','v26.11.9 · установлена']);
+ expect((await versionTexts(select)).map(t=>t.trim())).toEqual(['v26.12.1','v26.12.1-rc.2 · предварительная','v26.11.9 · установлена']);
  await page.getByRole('switch',{name:'Предварительные выпуски'}).uncheck();
- await expect(select).not.toContainText('rc.2');
+ expect((await versionTexts(select)).join(' ')).not.toContain('rc.2');
  await expect(refresh).toBeEnabled();
  await refresh.click();
  await expect(refresh).toBeEnabled();
@@ -115,7 +117,7 @@ test('updates show installed versions, preview releases, per-component updates a
    for(const row of await page.locator('.update-row').all()){await row.scrollIntoViewIfNeeded();await expect(row).toBeInViewport();}
  }
  await page.setViewportSize({width:410,height:660});
- await app.getByRole('combobox').selectOption('v1.5.4');
+ await chooseVersion(app.getByRole('combobox'),'v1.5.4');
  await app.getByRole('button',{name:'Обновить',exact:true}).click();
  await expect(app.getByRole('button',{name:'Загрузка…'})).toBeDisabled();
  await expect(app.getByRole('button',{name:'Установка…'})).toBeDisabled();

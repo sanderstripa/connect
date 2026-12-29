@@ -19,9 +19,6 @@ import {
   ChevronDown,
   Trash2,
   RefreshCw,
-  Sun,
-  Moon,
-  Monitor,
   Palette,
   ArrowDown,
   ArrowUp,
@@ -116,7 +113,7 @@ const settingItems = computed(() => [
 ].filter(item=>item.id!=="browser" || canInstallChrome));
 const navItems = computed(() => [
   {id:"home",icon:LayoutDashboard,label:t("Обзор","Overview")},
-  {id:"connections",icon:Network,label:t("Соединения","Connections")},
+  {id:"connections",icon:Network,label:t("Активные соединения","Active connections")},
   {id:"routing",icon:Route,label:t("Маршрутизация","Routing")},
   {id:"statistics",icon:ChartNoAxesColumn,label:t("Статистика","Statistics")},
   {id:"logs",icon:FileText,label:t("Журнал","Log")},
@@ -133,7 +130,7 @@ async function navigate(id:string) {
 async function openSection(id:string) {
   await flushSettings();
   if (id === "updates") page.value = "updates";
-  else { section.value = id as Section; await nextTick(); document.querySelector("main")?.scrollTo(0,0); }
+  else { section.value = id as Section; if(id==="browser") void readChromeStatus(); await nextTick(); document.querySelector("main")?.scrollTo(0,0); }
 }
 async function backSettings() { await flushSettings(); if (section.value !== "menu") { section.value = "menu"; routingNav.value = false; } else page.value = "home"; }
 const networkResult = ref("");
@@ -196,14 +193,14 @@ const english: Record<string,string> = {
   "Отключить VPN": "Disconnect VPN",
   "Подключить VPN": "Connect VPN",
   "Добавьте сервер, чтобы начать": "Add a server to get started",
-  "Добавить соединение": "Add connection",
+  "Добавить профиль": "Add profile",
   "/с": "/s",
   "VPN · всё устройство": "VPN · whole device",
   "С исключениями": "With exclusions",
   "Весь трафик": "All traffic",
   "Назад": "Back",
   "НАСТРОЙКИ": "SETTINGS",
-  "СОЕДИНЕНИЯ": "CONNECTIONS",
+  "ПРОФИЛИ VPN": "VPN PROFILES",
   "ЖУРНАЛ": "LOGS",
   "ВНЕШНИЙ ВИД": "APPEARANCE",
   "Система": "System",
@@ -221,14 +218,14 @@ const english: Record<string,string> = {
   "Журнал подключения": "Connection log",
   "Обновить подписку": "Refresh subscription",
   "Удалить сервер": "Delete server",
-  "Удалить соединение?": "Delete connection?",
+  "Удалить профиль?": "Delete profile?",
   "Отмена": "Cancel",
   "Удалить": "Delete",
-  "Здесь появятся ваши соединения": "Your connections will appear here",
+  "Здесь появятся ваши профили": "Your profiles will appear here",
   "Последние события VPN-службы. Журнал может содержать адреса\n            серверов.": "Recent VPN service events. Logs may include server addresses.",
   "Событий пока нет": "No events yet",
   "Скопировать журнал": "Copy log",
-  "НОВОЕ СОЕДИНЕНИЕ": "NEW CONNECTION",
+  "НОВЫЙ ПРОФИЛЬ": "NEW PROFILE",
   "Закрыть": "Close",
   "Вставьте ссылку сервера.": "Paste a server link.",
   "Ссылка соединения": "Connection link",
@@ -335,10 +332,19 @@ async function confirmBrowserHandoff() {
 }
 const canInstallChrome = /Windows/i.test(navigator.userAgent);
 const chromeSetupPrepared = ref(false);
+const chromeInstalled = ref<boolean|null>(null);
+let checkingChrome=false;
+async function readChromeStatus(){
+  if(checkingChrome)return;
+  checkingChrome=true;
+  try { chromeInstalled.value = await Call.ByName("main.App.ChromeExtensionInstalled") as boolean; }
+  catch { chromeInstalled.value=null; }
+  finally { checkingChrome=false; }
+}
 async function prepareChromeExtension() {
   await action(async () => {
     await Call.ByName("main.App.PrepareChromeExtension");
-    chromeSetupPrepared.value = true;
+    chromeSetupPrepared.value = true; void readChromeStatus();
   });
 }
 async function importLink() {
@@ -535,7 +541,7 @@ onMounted(async () => {
     await nextTick();
     // Hidden WebViews may suspend animation frames: DOM/theme readiness must
     // not depend on requestAnimationFrame or the window could stay hidden.
-    await document.fonts.ready;
+    await Promise.race([document.fonts.ready, new Promise(resolve=>setTimeout(resolve,3000))]);
     await Events.Emit("main:ready", { dark: document.documentElement.dataset.theme === "dark" });
   }
   void Call.ByName("main.App.GetApplicationUpdateProgress")
@@ -548,6 +554,7 @@ onMounted(async () => {
     .then((info) => { appVersion.value = (info as {installed:string}).installed; })
     .catch(() => { appVersion.value = "—"; });
   timer = setInterval(async () => {
+    if(page.value==="settings" && section.value==="browser") void readChromeStatus();
     if (polling) return;
     polling = true;
     try {
@@ -603,7 +610,7 @@ onBeforeUnmount(() => {
        <Transition name="view" :css="!closingToTray">
         <main :key="page" :class="'page-' + page">
       <div v-if="expanded" class="expanded-heading">
-        <div><h1>{{page==='settings' && section!=='menu' ? settingItems.find(i=>i.id===section)?.title : page==='updates' ? t('Обновления','Updates') : navItems.find(i=>i.id===navActive)?.label}}</h1><p>{{page==='home'?t('Мониторинг подключения','Connection monitoring'):'Connect VPN'}}</p></div>
+        <div><h1>{{page==='settings' && section!=='menu' ? settingItems.find(i=>i.id===section)?.title : page==='updates' ? t('Обновления','Updates') : page==='servers' ? t('Профили VPN','VPN profiles') : page==='connections' ? t('Активные соединения','Active connections') : navItems.find(i=>i.id===navActive)?.label}}</h1><p>{{page==='home'?t('Мониторинг подключения','Connection monitoring'):'Connect VPN'}}</p></div>
         <button class="primary" :disabled="busy || (!active && !running)" @click="toggle"><Power :size="16"/>{{running?t('Отключить','Disconnect'):t('Подключить','Connect')}}</button>
       </div>
       <MonitorPanel v-if="expanded && ['home','connections','statistics'].includes(page)" :page="page" :state="state" :active="active" :days="usage" :lifetime-bytes="lifetimeBytes" :usage-available="usageAvailable" :language="language" :busy="busy" @connections="navigate('connections')" @servers="navigate('servers')" @close-all="closeConnections" />
@@ -642,7 +649,7 @@ onBeforeUnmount(() => {
         </button>
         <button v-else class="server-card" @click="importing = true">
           <Plus :size="22" /><span class="server-details"
-            ><strong> {{ tr("Добавить соединение") }} </strong
+            ><strong> {{ tr("Добавить профиль") }} </strong
             ><small>Xray · TSudoku</small></span
           ><ChevronRight :size="17" />
         </button>
@@ -676,7 +683,7 @@ onBeforeUnmount(() => {
           <h1>
             {{
               page === "servers"
-                  ? tr("СОЕДИНЕНИЯ")
+                  ? tr("ПРОФИЛИ VPN")
                   : tr("ЖУРНАЛ")
             }}
           </h1>
@@ -699,22 +706,22 @@ onBeforeUnmount(() => {
             </div>
             <div class="theme-picker">
               <button
-                v-for="t in [
-                  { id: 'auto', label: tr('Система'), icon: Monitor },
-                  { id: 'light', label: tr('Светлая'), icon: Sun },
-                  { id: 'dark', label: tr('Тёмная'), icon: Moon },
+                v-for="choice in [
+                  { id: 'auto', label: t('Системная','System') },
+                  { id: 'light', label: tr('Светлая') },
+                  { id: 'dark', label: tr('Тёмная') },
                 ]"
-                :key="t.id"
-                :class="{ selected: theme === t.id }"
-                :aria-pressed="theme === t.id"
+                :key="choice.id"
+                :class="{ selected: theme === choice.id }"
+                :aria-pressed="theme === choice.id"
                 :disabled="busy"
-                @click="setTheme(t.id)"
+                @click="setTheme(choice.id)"
               >
-                <component :is="t.icon" :size="13" />{{ t.label }}
+                <span class="theme-preview" :class="choice.id" aria-hidden="true"><span class="preview-sidebar"><i/><i/><i/></span><span class="preview-power">⏻</span></span><span class="theme-label"><Check v-if="theme===choice.id" :size="12"/>{{choice.label}}</span>
               </button>
             </div>
-            <div class="language-row"><span>{{t('Язык','Language')}}</span>              <div class="language-picker" role="group" :aria-label="language === 'ru' ? 'Язык интерфейса' : 'Interface language'">
-                <button v-for="code in ['ru','en']" :key="code" :aria-pressed="language === code" :disabled="busy" @click="language !== code && toggleLanguage()">{{code.toUpperCase()}}</button>
+            <div class="language-row"><span>{{t('Язык приложения','App language')}}</span>              <div class="language-picker" role="group" :aria-label="language === 'ru' ? 'Язык интерфейса' : 'Interface language'">
+                <button v-for="code in ['ru','en']" :key="code" :aria-pressed="language === code" :disabled="busy" @click="language !== code && toggleLanguage()"><span class="language-radio" aria-hidden="true"/>{{code==='ru'?'Русский':'English'}}</button>
               </div>
 </div>
           </section>
@@ -753,7 +760,7 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="running && section==='routing'" class="hint reconnect-hint"> {{ tr("Настройки подключения применятся с переподключением.") }} </p>
           <section v-if="section==='browser' && canInstallChrome" class="settings-section">
-            <div class="browser-install"><div class="browser-title"><Chrome :size="19"/><div><strong>{{t('Connect для Chrome','Connect for Chrome')}}</strong><p class="hint">{{t('Подключение через прокси только внутри браузера','Proxy connection inside the browser only')}}</p></div></div><button class="primary wide" :disabled="busy" @click="prepareChromeExtension">
+            <div class="browser-install"><div class="browser-title"><Chrome :size="19"/><div><strong>{{t('Connect для Chrome','Connect for Chrome')}}</strong><p class="hint">{{t('Подключение через прокси только внутри браузера','Proxy connection inside the browser only')}}</p></div></div><span v-if="chromeInstalled===true" class="browser-installed"><Check :size="14"/>{{t("Установлено","Installed")}}</span><button v-else class="primary wide" :disabled="busy" @click="prepareChromeExtension">
               {{ language === 'en' ? 'Install Chrome extension' : 'Установить расширение для Chrome' }}
             </button></div>
             <label class="toggle-row"><span>{{t('Синхронизация маршрутизации','Routing synchronization')}}</span><input type="checkbox" role="switch" v-model="draft.ui.syncBrowserRouting" :disabled="busy"/><span class="switch"/></label>
@@ -773,7 +780,6 @@ onBeforeUnmount(() => {
             <button class="primary wide" :disabled="busy" @click="checkNetwork">{{t('Проверить сеть','Check network')}}</button>
             <p v-if="networkResult" class="hint" role="status">{{networkResult}}</p>
             <button class="secondary wide" :aria-label="tr('Журнал подключения')" @click="navigate('logs')">{{t('Журнал событий','Event log')}}</button>
-            <div class="component-line"><strong>Connect VPN {{appVersion}}</strong><small>Sander Stripa</small></div>
           </section>
         </template>
         <template v-if="page === 'servers'"
@@ -809,19 +815,19 @@ onBeforeUnmount(() => {
                 <Trash2 :size="15" />
               </button>
               <div v-if="deleteId === n.id" class="delete-confirm">
-                <span> {{ tr("Удалить соединение?") }} </span
+                <span> {{ tr("Удалить профиль?") }} </span
                 ><button @click="deleteId = ''"> {{ tr("Отмена") }} </button
                 ><button :disabled="busy" @click="remove(n.id)"> {{ tr("Удалить") }} </button>
               </div>
             </div>
           </div>
-          <p v-if="!config?.nodes.length" class="muted empty-text"> {{ tr("Здесь появятся ваши соединения") }} </p>
+          <p v-if="!config?.nodes.length" class="muted empty-text"> {{ tr("Здесь появятся ваши профили") }} </p>
           <button
             class="primary"
             :disabled="busy || running"
             @click="importing = true"
           >
-            <Plus :size="16" /> {{ tr("Добавить соединение") }} </button></template
+            <Plus :size="16" /> {{ tr("Добавить профиль") }} </button></template
         >
         <template v-if="page === 'logs'"
           ><button v-if="expanded" class="secondary wide" :disabled="busy" @click="checkNetwork">{{t('Проверить сеть','Check network')}}</button><p v-if="networkResult" class="hint">{{networkResult}}</p><p class="hint">
@@ -884,7 +890,7 @@ onBeforeUnmount(() => {
         aria-labelledby="import-title"
       >
         <div class="page-heading">
-          <h1 id="import-title"> {{ tr("НОВОЕ СОЕДИНЕНИЕ") }} </h1>
+          <h1 id="import-title"> {{ tr("НОВЫЙ ПРОФИЛЬ") }} </h1>
           <button
             class="icon-button"
             :disabled="busy"
@@ -918,7 +924,7 @@ onBeforeUnmount(() => {
           <p class="hint"> {{ tr("Xray с xhttp · TSudoku") }} </p>
           <div v-if="error" class="notice error" role="alert"><span class="notice-symbol" aria-hidden="true">!</span><span>{{ error }}</span></div>
           <button class="primary" :disabled="busy || !link.trim()">
-            {{ busy ? tr("Добавление…") : tr("Добавить соединение") }}
+            {{ busy ? tr("Добавление…") : tr("Добавить профиль") }}
           </button>
         </form>
       </section>

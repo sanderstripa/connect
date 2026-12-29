@@ -562,16 +562,13 @@ func (b *Backend) tick() {
 		b.state.Traffic.LastSampleUnixMillis = now.UnixMilli()
 	}
 
-	// Current sockets, not historical log matches. Only the running core
-	// owns these sockets, so unrelated system processes never appear.
+	// A core socket can be a multiplexed VPN transport or internal SOCKS
+	// channel, not the user's final destination. Report unavailable
+	// session telemetry instead of inventing destinations or routes.
 	b.connections = map[string]*ActiveConnection{}
 	b.state.ConnectionsError = ""
 	if b.state.CoreRunning {
-		var err error
-		b.connections, err = liveCoreConnections(b.coreProc.PID(), now)
-		if err != nil {
-			b.state.ConnectionsError = err.Error()
-		}
+		b.state.ConnectionsError = "destination telemetry unavailable"
 	}
 	b.state.Connections = topConnections(b.connections, 200)
 	b.state.RecentLogs = b.lastLogsLocked(120)

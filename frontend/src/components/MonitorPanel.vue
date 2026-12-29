@@ -37,6 +37,7 @@ function usageBytes(key:string, value?:number) {
   const gb = units.value[key] === 'gb';
   return (value / (gb ? 1024**3 : 1024**2)).toLocaleString(props.language==='en'?'en':'ru', {maximumFractionDigits:2}) + ' ' + (gb?t('ГБ','GB'):t('МБ','MB'));
 }
+const hoveredDay=ref<string|null>(null);
 const maxDaily=computed(()=>Math.max(1,...props.days.map(d=>d.rx+d.tx)));
 const elapsed = useConnectionElapsed(() => props.state);
 const connections=computed(()=>props.state?.connections || []);
@@ -74,23 +75,25 @@ const visibleConnections=computed(()=>props.page==='home'?connections.value.slic
     </div>
     <section v-if="page==='statistics'" class="monitor-card">
       <h2>{{t('ПОТРЕБЛЕНИЕ ПО ДНЯМ','DAILY USAGE')}}</h2>
-      <div class="chart-legend"><span>↓ {{t('Получено','Received')}}</span><span>↑ {{t('Отправлено','Sent')}}</span></div>
+      <div class="chart-legend"><span><i class="legend-dot rx"/> {{t('Получено','Received')}}</span><span><i class="legend-dot tx"/> {{t('Отправлено','Sent')}}</span></div>
       <div v-if="days.length" class="daily-chart">
-        <div v-for="day in days" :key="day.date" class="daily-column" :title="day.date+' · ↓ '+bytes(day.rx)+' · ↑ '+bytes(day.tx)+' · '+t('Всего','Total')+' '+bytes(day.rx+day.tx)">
+        <div v-for="day in days" :key="day.date" class="daily-column" tabindex="0" @mouseenter="hoveredDay=day.date" @mouseleave="hoveredDay=null" @focus="hoveredDay=day.date" @blur="hoveredDay=null">
           <div class="bar-area"><div class="daily-bar" :style="{height:(day.rx+day.tx)/maxDaily*100+'%'}"><div :style="{height:day.tx/Math.max(1,day.rx+day.tx)*100+'%'}"></div></div></div>
-          <small>{{day.date.slice(5)}}</small>
+          <small>{{day.date.slice(5).split("-").reverse().join(".")}}</small>
         </div>
       </div>
       <p v-else class="hint">{{usageAvailable?t('История пока пуста','No usage history yet'):t('История недоступна','Usage history unavailable')}}</p>
+      <div v-if="hoveredDay" class="chart-tip" role="status">
+        <template v-for="day in days.filter(d=>d.date===hoveredDay)" :key="day.date"><strong>{{day.date}}</strong><span><i class="legend-dot rx"/> {{t('Получено','Received')}}: {{bytes(day.rx)}}</span><span><i class="legend-dot tx"/> {{t('Отправлено','Sent')}}: {{bytes(day.tx)}}</span><span>{{t('Всего','Total')}}: {{bytes(day.rx+day.tx)}}</span></template>
+      </div>
     </section>
     <section v-if="page==='home'||page==='connections'" class="connection-table">
       <div class="table-heading"><strong>{{t('Активные соединения','Active connections')}}</strong><button v-if="page==='home'" @click="emit('connections')">{{t('Все соединения','All connections')}} <ArrowRight :size="15"/></button><button v-else class="secondary" :disabled="busy||!state?.running" @click="emit('close-all')">{{t('Закрыть все','Close all')}}</button></div>
-      <table><thead><tr><th>{{t('Адрес','Address')}}</th><th>{{t('Транспорт','Transport')}}</th><th>{{t('Локальный адрес','Local address')}}</th></tr></thead><tbody>
-        <tr v-for="c in visibleConnections" :key="c.id"><td :title="c.destination">{{c.destination}}</td><td>{{c.network.toUpperCase()}}</td><td :title="c.source">{{c.source || '—'}}</td></tr>
+      <table><thead><tr><th>{{t('Назначение','Destination')}}</th><th>{{t('Маршрут','Route')}}</th><th>{{t('Время','Time')}}</th><th>{{t('Трафик','Traffic')}}</th></tr></thead><tbody>
+        <tr v-for="c in visibleConnections" :key="c.id"><td :title="c.destination">{{c.destination}}<small>{{c.network.toUpperCase()}}</small></td><td>{{c.direction==='proxy'?'VPN':c.direction==='direct'?t('Напрямую','Direct'):'—'}}</td><td>—</td><td>—</td></tr>
       </tbody></table>
-      <p v-if="state?.connectionsError" class="hint" role="status">{{t('Не удалось получить текущие соединения','Could not read live connections')}}: {{state.connectionsError}}</p>
+      <p v-if="state?.connectionsError" class="hint" role="status">{{t('Детальная телеметрия активных соединений недоступна для текущего ядра.','Detailed live connection telemetry is unavailable for the current engine.')}}</p>
       <p v-else-if="!visibleConnections.length" class="hint">{{t('Нет зарегистрированных соединений','No recorded connections')}}</p>
-      <p v-if="visibleConnections.length" class="hint">{{t('Текущие TCP-сокеты сетевого ядра. Адреса внутри мультиплексированного туннеля и UDP не отображаются.','Live TCP sockets of the network core. Multiplexed tunnel destinations and UDP are not displayed.')}}</p>
       <button v-if="page==='connections'" class="secondary wide" @click="emit('servers')">{{t('Профили VPN','VPN profiles')}} <ArrowRight :size="15"/></button>
     </section>
   </div>

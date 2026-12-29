@@ -203,6 +203,19 @@ func main() {
 			}
 		})
 	})
+	// Never strand a restarted interactive UI in its initial hidden state
+	// if the renderer stalls while loading fonts or delivering main:ready.
+	if !startHidden && runtime.GOOS == "windows" {
+		time.AfterFunc(15*time.Second, func() {
+			if !quitting.Load() && !interfaceReady.Load() {
+				application.InvokeAsync(func() {
+					if !quitting.Load() && !interfaceReady.Load() {
+						mainWindow.Show()
+					}
+				})
+			}
+		})
+	}
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		persistMainPosition()
 		if quitting.Load() {

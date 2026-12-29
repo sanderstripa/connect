@@ -22,6 +22,21 @@ const ids=['app','xray','geo','tsudoku'];
 const name=(id:string)=>({app:'Connect VPN',xray:'Xray',geo:'GeoIP / GeoSite',tsudoku:'TSudoku'}[id]||id);
 const call=(method:string,...args:unknown[])=>Call.ByName('main.App.'+method,...args);
 const notice=ref('');
+const openedVersion=ref('');
+function closeVersion(){openedVersion.value=''}
+function changeVersion(id:string,version:string){selected.value[id]=version;closeVersion()}
+function outsideVersion(event:PointerEvent){if(!(event.target as HTMLElement)?.closest('.version-field'))closeVersion()}
+function versionKey(event:KeyboardEvent,id:string){
+  if(event.key==='Escape'||event.key==='Tab'){closeVersion();return}
+  if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
+  event.preventDefault();
+  if(openedVersion.value!==id){openedVersion.value=id;return}
+  const list=options(id);
+  const index=list.findIndex(r=>r.version===selected.value[id]);
+  const next=list[Math.max(0,Math.min(list.length-1,index+(event.key==='ArrowDown'?1:-1)))];
+  if(next)selected.value[id]=next.version;
+}
+
 const installed=(id:string)=>items.value[id]?.installed||'';
 const atInstalled=(id:string)=>sameVersion(selected.value[id]||'',installed(id));
 function options(id:string):Release[] {
@@ -162,8 +177,8 @@ async function act(id:string){
     notice.value=text('Переподключите VPN, чтобы применить изменения.','Reconnect VPN to apply changes.');
   })
 }
-onMounted(()=>{for(const id of ids)resetSelection(id);void pollAppProgress();void checkAll(false);timer=setInterval(()=>void pollAppProgress(),250)});
-onUnmounted(()=>{if(timer)clearInterval(timer)});
+onMounted(()=>{document.addEventListener('pointerdown',outsideVersion);for(const id of ids)resetSelection(id);void pollAppProgress();void checkAll(false);timer=setInterval(()=>void pollAppProgress(),250)});
+onUnmounted(()=>{document.removeEventListener('pointerdown',outsideVersion);if(timer)clearInterval(timer)});
 </script>
 <template>
   <section class="updates-panel">
@@ -186,14 +201,16 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
     <h2 class="installed-title">{{text('УСТАНОВЛЕННЫЕ КОМПОНЕНТЫ','INSTALLED COMPONENTS')}}</h2>
     <article v-for="id in ids" :key="id" class="update-row" :aria-label="name(id)">
       <h2>{{name(id)}} <small v-if="installed(id)&&!atInstalled(id)" class="muted">{{text('Установлена','Installed')}}: {{displayVersion(installed(id),id)}}</small></h2>
-      <span class="ui-select-field version-field" :title="versionLabel(id)">
-        <span class="version-value" aria-hidden="true">{{versionLabel(id)}}</span>
-        <select class="ui-select" v-model="selected[id]" :disabled="blocked||!options(id).length" :aria-label="name(id)+' '+text('версия','version')">
-          <option v-if="!installed(id)" value="">{{text('Не определено','Unavailable')}}</option>
-          <option v-for="release in options(id)" :key="release.version" :value="release.version">{{displayVersion(release.version,id)}}{{sameVersion(release.version,installed(id))?text(' · установлена',' · installed'):release.prerelease?text(' · предварительная',' · pre-release'):''}}</option>
-        </select>
-        <ChevronDown :size="14"/>
-      </span>
+      <div class="version-field" @keydown="versionKey($event,id)">
+        <button type="button" class="version-trigger" role="combobox" :aria-label="name(id)+' '+text('версия','version')" :aria-controls="'versions-'+id" :aria-expanded="openedVersion===id&&!blocked" aria-haspopup="listbox" :disabled="blocked||!options(id).length" @click="openedVersion=openedVersion===id?'':id">
+          <span>{{versionLabel(id)}}</span><ChevronDown :size="14"/>
+        </button>
+        <div v-if="openedVersion===id&&!blocked" :id="'versions-'+id" class="version-options" role="listbox" :aria-label="name(id)+' '+text('версии','versions')">
+          <button v-for="release in options(id)" :key="release.version" type="button" role="option" :aria-selected="sameVersion(release.version,selected[id])" :data-version="release.version" @click="changeVersion(id,release.version)">
+            <span>{{displayVersion(release.version,id)}}{{sameVersion(release.version,installed(id))?text(' · установлена',' · installed'):release.prerelease?text(' · предварительная',' · pre-release'):''}}</span><Check v-if="sameVersion(release.version,selected[id])" :size="13"/>
+          </button>
+        </div>
+      </div>
       <span v-if="!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id" class="current-version status-current"><Check :size="12"/>{{items[id]?.error?text('Не проверено','Not checked'):text('Актуально','Current')}}</span>
       <button v-else class="row-action" :class="[primary(id)?'primary':'secondary',{'current-version':!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id}]" :disabled="!canAct(id)" @click="act(id)">{{actionLabel(id)}}</button>
     </article>
@@ -252,4 +269,13 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
 .update-row .row-action{grid-column:2;grid-row:1/3}
 .preview-row{padding-top:10px}
 .status-current{grid-column:2;grid-row:1/3;display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:10px;color:var(--green)}
+
+.version-field{position:relative;min-width:0}
+.version-trigger{height:28px;width:100%;display:flex;align-items:center;justify-content:space-between;gap:6px;border:1px solid var(--line);border-radius:7px;background:var(--bg);padding:0 8px;font-size:11px;text-align:left}
+.version-trigger span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.version-trigger svg{flex:none}
+.version-options{position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:100%;max-width: min(250px, 55vw);padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);box-shadow:0 6px 16px #0002;max-height:160px;overflow:auto}
+.version-options button{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 8px;width:100%;border-radius:5px;text-align:left;font-size:11px}
+.version-options button:hover,.version-options button[aria-selected=true]{background:var(--hover)}
+.version-options button svg{flex:none;color:var(--green)}
 </style>

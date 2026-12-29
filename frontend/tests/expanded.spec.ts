@@ -31,6 +31,10 @@ test('expanded mode shares the VPN state and uses real traffic and settings',asy
   await expect(page.getByText('site.example:443')).toBeVisible();
   await expect(page.locator('.totals')).toContainText('1 МБ');
   await expect(page.locator('.totals .monitor-card')).toHaveCount(3);
+  const baselines=await page.locator('.totals .usage-value').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().bottom));
+  expect(Math.max(...baselines)-Math.min(...baselines)).toBeLessThan(1);
+  await page.locator('.totals .usage-value').first().hover();
+  await expect(page.locator('.totals .usage-value').first()).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   const elapsed=page.locator('.profile-metrics b').last();
   await expect(elapsed).toHaveText(/00:01:\d{2}/);
   const before=await elapsed.textContent();
@@ -50,6 +54,9 @@ test('expanded mode shares the VPN state and uses real traffic and settings',asy
   await expect(page.getByText('Нет зарегистрированных соединений')).toBeVisible();
   await page.getByRole('button',{name:'Статистика',exact:true}).click();
   await expect(page.locator('.daily-column')).toHaveCount(1);
+  await page.locator('.daily-column').hover();
+  await expect(page.locator('.chart-tip')).toContainText(date);
+  await expect(page.locator('.chart-tip')).toContainText('Получено');
   await page.getByRole('button',{name:'Журнал',exact:true}).click();
   await expect(page.getByText('VPN started')).toBeVisible();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();

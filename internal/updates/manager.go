@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-var AppVersion = "1.6.2"
+var AppVersion = "1.6.3"
 
 var operations sync.Mutex
 
@@ -225,7 +225,11 @@ func (m *Manager) catalog(ctx context.Context, id string, preview bool) ([]Relea
 	if !ok {
 		return nil, errors.New("unknown component")
 	}
-	data, e := m.fetchCatalog(ctx, m.api+"/repos/"+s.repo+"/releases?per_page=30")
+	pageSize := "30"
+	if id == "app" {
+		pageSize = "100"
+	}
+	data, e := m.fetchCatalog(ctx, m.api+"/repos/"+s.repo+"/releases?per_page="+pageSize)
 	if e != nil {
 		return nil, e
 	}
@@ -260,7 +264,7 @@ func (m *Manager) catalog(ctx context.Context, id string, preview bool) ([]Relea
 			seen[version] = true
 			out = append(out, Release{version, r.Prerelease, r.Published, r.Assets})
 		}
-		if len(out) == 10 {
+		if id != "app" && len(out) == 10 {
 			break
 		}
 	}
@@ -442,6 +446,15 @@ func (m *Manager) Status(id string, check, preview bool) Component {
 		if err != nil {
 			c.Error = err.Error()
 		} else {
+			if id == "app" {
+				verified := make([]Release, 0, len(r))
+				for _, release := range r {
+					if _, _, err := appPackageAssets(release); err == nil {
+						verified = append(verified, release)
+					}
+				}
+				r = verified
+			}
 			c.Releases = r
 			if len(r) == 0 {
 				c.Error = "No compatible verified packages published"

@@ -53,7 +53,7 @@ test('Soulu colours and window controls retain settings-only preferences and key
  await mode.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');await expect(mode).toBeFocused();await expect(mode).toHaveCSS('outline-width','2px');await page.keyboard.press('ArrowDown');await expect(page.getByRole('listbox')).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByRole('listbox')).toHaveCount(0);
  await page.getByRole('button',{name:'Назад',exact:true}).click();
  await page.getByRole('button',{name:'Оформление',exact:true}).click();
- await page.getByRole('button',{name:'EN',exact:true}).click();await expect.poll(()=>cfg.ui.language).toBe('en');
+ await page.getByRole('button',{name:'English',exact:true}).click();await expect.poll(()=>cfg.ui.language).toBe('en');
  await page.getByRole('button',{name:'Back',exact:true}).click();
  await page.getByRole('button',{name:'Close settings',exact:true}).click();
  await expect(page.getByRole('button',{name:'Settings',exact:true})).toBeVisible();

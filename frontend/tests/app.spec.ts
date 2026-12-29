@@ -119,13 +119,13 @@ test("import, connection state, settings drafts, routing and themes", async ({
   await expect(
     page.getByRole("button", { name: "Подключить VPN", exact: true }),
   ).toBeDisabled();
-  await page.getByRole("button", { name: /Добавить соединение/ }).click();
+  await page.getByRole("button", { name: /Добавить профиль/ }).click();
   await page
     .getByLabel("Ссылка соединения")
     .fill("https://example.com/sub/test.yaml");
   await page.getByLabel("Название").fill("Нидерланды");
   await page
-    .getByRole("button", { name: "Добавить соединение", exact: true })
+    .getByRole("button", { name: "Добавить профиль", exact: true })
     .click();
   await expect(page.getByText("Нидерланды", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Подключить VPN", exact: true }).click();
@@ -267,10 +267,10 @@ test('settings language persists immediately without discarding unsaved routing'
  const state={running:false,coreRunning:false,tunRunning:false,traffic:{recentBandwidth:[]},kernel:{},recentLogs:[]};
  await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=ids[req.args.methodID];if(method==='GetConfig')result=cfg;else if(method==='GetState')result=state;else if(method==='SaveConfig')cfg=req.args.args[0];}await route.fulfill({contentType:'application/json',body:JSON.stringify(result)})});
  await page.goto('/');await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('button',{name:'Маршрутизация',exact:true}).click();await page.getByRole('combobox',{name:'Режим'}).click();await page.getByRole('option',{name:'Все, кроме списка'}).click();await page.getByLabel('Домены исключений').fill('example.com');
- await page.getByRole('button',{name:'Назад',exact:true}).click();await page.getByRole('button',{name:'Оформление',exact:true}).click();await page.getByRole('button',{name:'EN',exact:true}).click();await page.getByRole('button',{name:'Back',exact:true}).click();await page.getByRole('button',{name:'Routing',exact:true}).click();await expect(page.getByLabel('Excluded domains')).toHaveValue('example.com');await expect.poll(()=>cfg.ui.language).toBe('en');await expect.poll(()=>cfg.routing.proxyMode).toBe('pac');
+ await page.getByRole('button',{name:'Назад',exact:true}).click();await page.getByRole('button',{name:'Оформление',exact:true}).click();await page.getByRole('button',{name:'English',exact:true}).click();await page.getByRole('button',{name:'Back',exact:true}).click();await page.getByRole('button',{name:'Routing',exact:true}).click();await expect(page.getByLabel('Excluded domains')).toHaveValue('example.com');await expect.poll(()=>cfg.ui.language).toBe('en');await expect.poll(()=>cfg.routing.proxyMode).toBe('pac');
  await expect(page.getByRole('button',{name:'Save settings',exact:true})).toHaveCount(0);await expect.poll(()=>cfg.routing.customRules).toContain('example.com');
- await page.reload();await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:'Appearance',exact:true}).click();await expect(page.getByRole('button',{name:'EN',exact:true})).toHaveAttribute('aria-pressed','true');await assertFits(page);
- await page.getByRole('button',{name:'RU',exact:true}).click();await expect(page.getByRole('heading',{name:'НАСТРОЙКИ',exact:true})).toHaveCount(0);await expect.poll(()=>cfg.ui.language).toBe('ru');
+ await page.reload();await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:'Appearance',exact:true}).click();await expect(page.getByRole('button',{name:'English',exact:true})).toHaveAttribute('aria-pressed','true');await assertFits(page);
+ await page.getByRole('button',{name:'Русский',exact:true}).click();await expect(page.getByRole('heading',{name:'НАСТРОЙКИ',exact:true})).toHaveCount(0);await expect.poll(()=>cfg.ui.language).toBe('ru');
 });
 
 
