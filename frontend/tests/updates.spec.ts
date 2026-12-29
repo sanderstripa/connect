@@ -40,8 +40,8 @@ test('updates show installed versions, preview releases, per-component updates a
  await expect(select).toContainText('v26.11.9 · установлена');
  await expect(select).not.toContainText('rc.2');
  await expect(x.getByRole('button',{name:'Актуальная версия',exact:true})).toBeDisabled();
- await expect(page.locator('.update-row')).toHaveCount(5);
- await expect(page.getByRole('button',{name:'Актуальная версия',exact:true})).toHaveCount(5);
+ await expect(page.locator('.update-row')).toHaveCount(4);
+ await expect(page.getByRole('button',{name:'Актуальная версия',exact:true})).toHaveCount(4);
  const geo=page.getByRole('article',{name:'GeoIP / GeoSite',exact:true});
  await expect(geo.getByRole('button',{name:'Актуальная версия',exact:true})).toBeDisabled();
  await expect(geo.getByRole('combobox')).not.toContainText('202612172203');
