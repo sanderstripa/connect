@@ -44,7 +44,7 @@ for (const failed of [false, true]) {
       else {
         expect(readiness).toEqual([{ data: { dark: true }, loading: 0, theme: 'dark' }]);
         await expect(page.locator('.server-card')).toBeVisible();
-        await expect(page.locator('.server-card')).toContainText('Добавить соединение');
+        await expect(page.locator('.server-card')).toContainText('Добавить профиль');
       }
     } finally { releaseVersion(); }
   });
