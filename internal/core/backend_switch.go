@@ -127,6 +127,7 @@ func (b *Backend) startSwitchedCore(ctx context.Context, plan proxyStartPlan, if
 	b.state.StartedAtUnix = time.Now().UnixMilli()
 	b.state.LastError = ""
 	b.trafficCache = trafficSampleState{coreTrafficFile: plan.trafficStatsFile}
+	b.sessionAPI = plan.sessionAPI
 	b.resetKernelLatencyLocked()
 	b.cfg.LastStartedNode = plan.node.ID
 	_ = b.store.Save(b.cfg)

@@ -29,7 +29,7 @@ func loadUsageHistory(path string) []UsageDay {
 
 func saveUsageHistory(path string, days []UsageDay) error {
 	f := usageHistoryFile{
-		Version: 1,
+		Version: 2,
 		Days:    append([]UsageDay(nil), days...),
 	}
 	sort.Slice(f.Days, func(i, j int) bool { return f.Days[i].Date < f.Days[j].Date })
@@ -93,4 +93,25 @@ func trimUsageDays(days []UsageDay, max int) []UsageDay {
 	}
 	sort.Slice(days, func(i, j int) bool { return days[i].Date < days[j].Date })
 	return append([]UsageDay(nil), days[len(days)-max:]...)
+}
+
+// Preserve daily totals from v1 without deriving historical hourly samples.
+// UTC identifies the bucket uniquely even during a repeated local DST hour.
+func addUsageHour(days []UsageDay, now time.Time, tx, rx uint64) {
+    key := usageDayKey(now)
+    // Use the observed offset, including on the repeated hour at DST fall-back.
+    _, offset := now.Zone()
+    hour := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, time.FixedZone("", offset)).UTC()
+    for i := range days {
+        if days[i].Date != key { continue }
+        for j := range days[i].Hours {
+            if days[i].Hours[j].At.Equal(hour) {
+                days[i].Hours[j].Tx += tx
+                days[i].Hours[j].Rx += rx
+                return
+            }
+        }
+        days[i].Hours = append(days[i].Hours, UsageHour{At: hour, Tx: tx, Rx: rx})
+        return
+    }
 }

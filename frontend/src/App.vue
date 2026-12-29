@@ -69,7 +69,7 @@ let usageReadAt = 0;
 async function readUsage() {
   if (Date.now() - usageReadAt < 5000) return;
   usageReadAt = Date.now();
-  try { const days = await api.getUsageHistory(0); if (Array.isArray(days)) { lifetimeBytes.value = days.reduce((sum,d)=>sum+d.rx+d.tx,0); usage.value = days.slice(-7); usageAvailable.value = true; } }
+  try { const days = await api.getUsageHistory(0); if (Array.isArray(days)) { lifetimeBytes.value = days.reduce((sum,d)=>sum+d.rx+d.tx,0); usage.value = days.slice(-32); usageAvailable.value = true; } }
   catch { usageAvailable.value = false; lifetimeBytes.value = undefined; }
 }
 let compactPosition: {x:number;y:number;screenId?:string} | undefined;
@@ -860,7 +860,7 @@ onBeforeUnmount(() => {
       </div>
       </div>
     </template>
-    <div v-if="closeAllConfirm" class="modal-backdrop" @click.self="closeAllConfirm=false"><section class="import-modal" role="dialog" aria-modal="true"><p>{{t('Закрыть соединения? VPN будет переподключён.','Close connections? VPN will reconnect.')}}</p><div class="handoff-actions"><button class="secondary" @click="closeAllConfirm=false">{{tr('Отмена')}}</button><button class="primary" @click="closeConnections">{{t('Закрыть все','Close all')}}</button></div></section></div>
+    <div v-if="closeAllConfirm" class="modal-backdrop" @click.self="closeAllConfirm=false"><section class="import-modal" role="dialog" aria-modal="true"><p>{{t('Закрыть соединения? При необходимости VPN будет переподключён.','Close connections? VPN will reconnect if needed.')}}</p><div class="handoff-actions"><button class="secondary" @click="closeAllConfirm=false">{{tr('Отмена')}}</button><button class="primary" @click="closeConnections">{{t('Закрыть все','Close all')}}</button></div></section></div>
     <div v-if="message" class="toast" role="status">{{ tr(message) }}</div>
     <div v-if="browserHandoff" class="modal-backdrop" @click.self="browserHandoff = false">
       <section class="import-modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title"

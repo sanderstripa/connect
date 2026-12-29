@@ -132,6 +132,10 @@ export interface ActiveConnection {
   direction: string
   lastSeen: string
   hits: number
+  startedAt?: string
+  rx?: number
+  tx?: number
+  association?: boolean
 }
 
 export interface BandwidthSample {
@@ -219,7 +223,10 @@ export interface StartRequest {
   withTun: boolean
 }
 
+export interface UsageHour { at: string; tx: number; rx: number }
+
 export interface UsageDay {
+  hours?: UsageHour[]
   date: string
   tx: number
   rx: number

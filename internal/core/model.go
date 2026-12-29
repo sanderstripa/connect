@@ -143,6 +143,10 @@ type ActiveConnection struct {
 	Direction   string    `json:"direction"`
 	LastSeen    time.Time `json:"lastSeen"`
 	Hits        int64     `json:"hits"`
+	StartedAt time.Time `json:"startedAt"`
+	Tx uint64 `json:"tx"`
+	Rx uint64 `json:"rx"`
+	Association bool `json:"association,omitempty"`
 }
 
 type BandwidthSample struct {
@@ -230,7 +234,14 @@ type StartRequest struct {
 	WithTun bool `json:"withTun"`
 }
 
+type UsageHour struct {
+	At time.Time `json:"at"`
+	Tx uint64 `json:"tx"`
+	Rx uint64 `json:"rx"`
+}
+
 type UsageDay struct {
+	Hours []UsageHour `json:"hours,omitempty"`
 	Date     string `json:"date"`
 	Tx       uint64 `json:"tx"`
 	Rx       uint64 `json:"rx"`

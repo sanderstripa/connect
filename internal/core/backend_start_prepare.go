@@ -25,6 +25,7 @@ type proxyStartPlan struct {
 	hevBinary         string
 	coreLogLevel      string
 	trafficStatsFile  string
+	sessionAPI *sessionAPI
 	routing           RoutingSettings
 	tun               TunSettings
 	portForwards      []PortForwardRule
@@ -108,6 +109,11 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	if err != nil {
 		b.setStartErrorLocked(err)
 		return proxyStartPlan{}, err
+	}
+
+	if protocolOf(plan.node) == "tsudoku" {
+		plan.sessionAPI, err = configureSessionAPI(engineConfigPath, plan.node.ServerAddress)
+		if err != nil { return proxyStartPlan{}, err }
 	}
 
 	plan.runtimeConfig = runtimeConfig

@@ -55,6 +55,7 @@ type Backend struct {
 
 	logs             []LogEntry
 	connections      map[string]*ActiveConnection
+	sessionAPI *sessionAPI
 	latencyByID      map[string]LatencyResult
 	trafficCache     trafficSampleState
 	runningLocalPort int
@@ -549,6 +550,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 	b.mu.Lock()
 	b.trafficCache = trafficSampleState{}
 	b.trafficCache.coreTrafficFile = trafficStatsFile
+	b.sessionAPI = plan.sessionAPI
 	b.connections = map[string]*ActiveConnection{}
 	b.state.Traffic = TrafficState{RecentBandwidth: []BandwidthSample{}}
 	b.resetKernelLatencyLocked()
@@ -1284,6 +1286,7 @@ func (b *Backend) StopProxy() error {
 	b.state.Running = false
 	b.state.TunRunning = false
 	b.state.CoreRunning = false
+	b.sessionAPI = nil
 	b.connections = map[string]*ActiveConnection{}
 	b.state.Connections = []ActiveConnection{}
 	b.tunRecovering = false

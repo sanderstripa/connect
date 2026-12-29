@@ -299,3 +299,17 @@
 .language-radio { width:15px; height:15px; border-radius:50%; border:1px solid var(--muted); }
 .language-picker button[aria-pressed=true] .language-radio { border:5px solid var(--green); }
 .browser-installed { display:flex; align-items:center; gap:6px; font-size:12px; }
+.period-switch { display:flex; gap:4px; justify-content:flex-end; margin-bottom:8px; }
+.period-switch button { font-size:11px; padding:6px 12px; border-radius:20px; color:var(--muted); }
+.period-switch button[aria-pressed="true"] { color:var(--text); background:var(--line); font-weight:600; }
+.monitor-grid.totals.period-totals { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.period-chart { gap:3px; }
+.period-chart .daily-column small { white-space:nowrap; display:block; }
+.period-peak { display:grid; grid-template-columns:1fr auto; gap:7px; border-top:1px solid var(--line); margin-top:12px; padding-top:12px; font-size:12px; }
+.period-peak span { grid-column:1/-1; color:var(--muted); }
+.connection-table th:nth-child(2) { width:20%; }
+.connection-table th:nth-child(3),.connection-table th:nth-child(4),.connection-table th:nth-child(5) { width:13%; }
+.connection-table th:nth-child(n+4),.connection-table td:nth-child(n+4) { text-align:right; }
+
+.period-chart .daily-bar { background:var(--traffic-rx); }
+.period-chart .daily-bar > div { background:var(--traffic-tx); }

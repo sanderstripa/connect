@@ -179,6 +179,7 @@ func (b *Backend) applyCoreTrafficCountersLocked(directTx, directRx, proxyTx, pr
 
 func (b *Backend) recordUsageDeltaLocked(now time.Time, tx, rx, directTx, directRx, proxyTx, proxyRx uint64) {
 	b.usageDays = addUsageToDay(b.usageDays, usageDayKey(now), tx, rx, directTx, directRx, proxyTx, proxyRx)
+	addUsageHour(b.usageDays, now, tx, rx)
 	b.usageDirty = true
 	if b.usageDirty && (b.lastUsageFlush.IsZero() || now.Sub(b.lastUsageFlush) > 15*time.Second) {
 		b.flushUsageLocked(now)
@@ -562,15 +563,18 @@ func (b *Backend) tick() {
 		b.state.Traffic.LastSampleUnixMillis = now.UnixMilli()
 	}
 
-	// A core socket can be a multiplexed VPN transport or internal SOCKS
-	// channel, not the user's final destination. Report unavailable
-	// session telemetry instead of inventing destinations or routes.
 	b.connections = map[string]*ActiveConnection{}
 	b.state.ConnectionsError = ""
 	if b.state.CoreRunning {
-		b.state.ConnectionsError = "destination telemetry unavailable"
+		if b.sessionAPI == nil {
+			b.state.ConnectionsError = "destination telemetry unavailable"
+		} else if _, rows, err := b.sessionAPI.snapshot(now); err != nil {
+			b.state.ConnectionsError = "session API unavailable"
+		} else {
+			b.connections = rows
+		}
 	}
-	b.state.Connections = topConnections(b.connections, 200)
+	b.state.Connections = topConnections(b.connections, len(b.connections))
 	b.state.RecentLogs = b.lastLogsLocked(120)
 	b.emitStateLocked()
 	if needTunRecover {

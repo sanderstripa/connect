@@ -306,7 +306,7 @@ func (b *Backend) GetLogs(level string, limit int) []LogEntry {
 func (b *Backend) GetConnections() []ActiveConnection {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	out := topConnections(b.connections, 300)
+	out := topConnections(b.connections, len(b.connections))
 	if out == nil {
 		return []ActiveConnection{}
 	}
@@ -321,6 +321,7 @@ func (b *Backend) CloseConnection(connectionID string) error {
 
 	b.mu.RLock()
 	conn, ok := b.connections[connectionID]
+	api := b.sessionAPI
 	var snapshot ActiveConnection
 	if ok && conn != nil {
 		snapshot = *conn
@@ -330,13 +331,14 @@ func (b *Backend) CloseConnection(connectionID string) error {
 		return fmt.Errorf("connection not found: %s", connectionID)
 	}
 
-	if err := terminateActiveConnection(snapshot.Network, snapshot.Source, snapshot.Destination); err != nil {
+	if api == nil { return errors.New("connection telemetry unavailable") }
+	if err := api.close(snapshot.ID); err != nil {
 		return err
 	}
 
 	b.mu.Lock()
 	delete(b.connections, connectionID)
-	b.state.Connections = topConnections(b.connections, 200)
+	b.state.Connections = topConnections(b.connections, len(b.connections))
 	b.emitStateLocked()
 	b.mu.Unlock()
 	return nil
@@ -346,8 +348,12 @@ func (b *Backend) CloseAllConnections() error {
 	b.mu.RLock()
 	running := b.state.Running
 	withTun := b.state.TunRunning
+	api := b.sessionAPI
 	b.mu.RUnlock()
 
+	if running && api != nil {
+		return api.close("")
+	}
 	if running {
 		if err := b.RestartProxy(StartRequest{WithTun: withTun}); err != nil {
 			return err
@@ -366,6 +372,7 @@ func (b *Backend) GetUsageHistory(limit int) []UsageDay {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	days := append([]UsageDay(nil), b.usageDays...)
+	for i := range days { days[i].Hours = append([]UsageHour(nil), days[i].Hours...) }
 	sort.Slice(days, func(i, j int) bool { return days[i].Date < days[j].Date })
 	if limit <= 0 || limit > len(days) {
 		limit = len(days)

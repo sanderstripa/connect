@@ -5,7 +5,7 @@ const ids=Object.fromEntries([...bindings.matchAll(/export function (\w+)\([^]*?
 test('expanded mode shares the VPN state and uses real traffic and settings',async({page})=>{
   let cfg:any={activeNodeId:'one',nodes:[{id:'one',name:'Home VPN',protocol:'tsudoku',serverAddress:'vpn.example:443'}],routing:{proxyMode:'global',customRules:'',ruleUrls:[]},tun:{enabled:true,mtu:1500},core:{autoStart:false},ui:{theme:'dark',language:'ru'}};
   const now=new Date(),date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
-  let state:any={running:true,coreRunning:true,tunRunning:true,startedAtUnix:Date.now()-60000,kernel:{latencyMs:48},traffic:{recentBandwidth:[{at:new Date(Date.now()-1000).toISOString(),rxBps:1048576,txBps:65536,totalTx:100,totalRx:200},{at:now.toISOString(),rxBps:2097152,txBps:131072,totalTx:200,totalRx:400}]},connections:[{id:'1',network:'tcp',destination:'site.example:443',direction:'proxy',hits:2}],recentLogs:[{id:'1',timestamp:now.toISOString(),level:'INFO',message:'VPN started'}]};
+  let state:any={running:true,coreRunning:true,tunRunning:true,startedAtUnix:Date.now()-60000,kernel:{latencyMs:48},traffic:{recentBandwidth:[{at:new Date(Date.now()-1000).toISOString(),rxBps:1048576,txBps:65536,totalTx:100,totalRx:200},{at:now.toISOString(),rxBps:2097152,txBps:131072,totalTx:200,totalRx:400}]},connections:[{id:'1',network:'tcp',destination:'site.example:443',direction:'proxy',hits:2,startedAt:new Date(Date.now()-84000).toISOString(),rx:24576,tx:12288}],recentLogs:[{id:'1',timestamp:now.toISOString(),level:'INFO',message:'VPN started'}]};
   const calls:string[]=[];const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/wails/runtime',async route=>{
@@ -53,8 +53,13 @@ test('expanded mode shares the VPN state and uses real traffic and settings',asy
   await page.getByRole('dialog').getByRole('button',{name:'Закрыть все'}).click();
   await expect(page.getByText('Нет зарегистрированных соединений')).toBeVisible();
   await page.getByRole('button',{name:'Статистика',exact:true}).click();
-  await expect(page.locator('.daily-column')).toHaveCount(1);
-  await page.locator('.daily-column').hover();
+  await expect(page.locator('.daily-column')).toHaveCount(24);
+  await expect(page.getByText('Неполная история:',{exact:false})).toBeVisible();
+  await page.locator('.daily-column').last().hover();
+  await expect(page.locator('.chart-tip')).toContainText('Нет замеров');
+  await page.getByRole('button',{name:'30 дней'}).click();
+  await expect(page.locator('.daily-column')).toHaveCount(30);
+  await page.locator('.daily-column').last().hover();
   await expect(page.locator('.chart-tip')).toContainText(date);
   await expect(page.locator('.chart-tip')).toContainText('Получено');
   await page.getByRole('button',{name:'Журнал',exact:true}).click();
