@@ -112,7 +112,7 @@ const emptyNode = (): NodeConfig => ({
 const defaultTunConfig = (macLike: boolean, windowsLike: boolean) => ({
   enabled: false,
   interfaceName: macLike ? 'tun0' : 'sudoku0',
-  mtu: 8500,
+  mtu: 1500,
   ipv4: '198.18.0.1',
   ipv6: 'fc00::1',
   blockQuic: windowsLike,
@@ -915,7 +915,7 @@ const canHandleNodePaste = (target: EventTarget | null): boolean => {
 
 const importNodeFromShortlink = async (rawText: string) => {
   const link = rawText.trim()
-  if (!/^(vless|vmess|trojan|awg|vpn):\/\//i.test(link)) return
+  if (!/^(vless|vmess|trojan|awg|vpn|tsudoku|sudoku):\/\//i.test(link)) return
   busy.value = true
   try {
     const node = await backendApi.importShortLink('', link)
@@ -936,7 +936,7 @@ const onWindowPaste = (event: ClipboardEvent) => {
   if (currentTab.value !== 'nodes') return
   if (!canHandleNodePaste(event.target)) return
   const text = event.clipboardData?.getData('text/plain') ?? event.clipboardData?.getData('text') ?? ''
-  if (!/^(vless|vmess|trojan|awg|vpn):\/\//i.test(text.trim())) return
+  if (!/^(vless|vmess|trojan|awg|vpn|tsudoku|sudoku):\/\//i.test(text.trim())) return
   event.preventDefault()
   void importNodeFromShortlink(text)
 }

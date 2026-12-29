@@ -159,7 +159,23 @@ func launchUpdatedApplicationWithHelper(executable, helperExecutable string, uiT
 	if err = helper.Start(); err != nil {
 		return err
 	}
-	defer helper.Process.Release()
+	// Kill the failed UI first and let its network helper exit before
+	// returning to the rollback transaction. Otherwise the new helper keeps
+	// Connect.exe locked while the updater is trying to restore it.
+	defer func() {
+		if success {
+			_ = helper.Process.Release()
+			return
+		}
+		_ = windows.TerminateProcess(process.Process, 1)
+		_, _ = windows.WaitForSingleObject(process.Process, 10000)
+		done := make(chan struct{})
+		go func() { _ = helper.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+		}
+	}()
 	if _, err = windows.ResumeThread(process.Thread); err != nil {
 		return err
 	}

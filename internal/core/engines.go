@@ -24,6 +24,9 @@ func engineName(n NodeConfig) string {
 	if protocolOf(n) == "amneziawg" {
 		return "awg-client"
 	}
+	if protocolOf(n) == "tsudoku" {
+		return "tsudoku"
+	}
 	return "xray"
 }
 func engineArgs(n NodeConfig, config string, port int) []string {
@@ -48,6 +51,9 @@ func decodeBase64(s string) ([]byte, error) {
 func ParseEngineLink(link string) (*NodeConfig, error) {
 	if len(link) > 1024*1024 {
 		return nil, fmt.Errorf("конфигурация слишком большая: ограничение 1 МБ")
+	}
+	if strings.HasPrefix(link, "tsudoku://") || strings.HasPrefix(link, "sudoku://") {
+		return parseTSudokuLink(link)
 	}
 	if awgconfig.IsConfig(link) {
 		cfg, err := awgconfig.Parse(link)
@@ -274,7 +280,9 @@ func normalizeXrayOutbound(outbound map[string]any) error {
 }
 
 func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (string, string, int, error) {
- if protocolOf(node)!="xray" && protocolOf(node)!="amneziawg" { return "", "", 0, fmt.Errorf("unsupported protocol") }
+	if protocolOf(node) != "xray" && protocolOf(node) != "amneziawg" && protocolOf(node) != "tsudoku" {
+		return "", "", 0, fmt.Errorf("unsupported protocol")
+	}
 	port := node.LocalPort
 	if port <= 0 {
 		port = cfg.Core.LocalPort
@@ -287,6 +295,13 @@ func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (s
 	if e := json.Unmarshal([]byte(node.EngineConfig), &engine); e != nil {
 		return "", "", 0, fmt.Errorf("конфигурация ядра повреждена")
 	}
+	if protocolOf(node) == "tsudoku" {
+		var err error
+		engine, err = tsudokuRuntimeConfig(engine, node, cfg, port)
+		if err != nil {
+			return "", "", 0, err
+		}
+	}
 	if protocolOf(node) == "xray" {
 		outbound, ok := engine.(map[string]any)
 		if !ok {
@@ -296,6 +311,9 @@ func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (s
 			return "", "", 0, err
 		}
 		rules := []any{}
+		if cfg.Tun.Enabled && cfg.Tun.BlockQUIC {
+			rules = append(rules, map[string]any{"type": "field", "network": "udp", "port": "443", "outboundTag": "quic-fallback"})
+		}
 		if cfg.Routing.ProxyMode == "direct" {
 			rules = append(rules, map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": "direct"})
 		}
@@ -313,7 +331,7 @@ func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (s
 				rules = append(rules, map[string]any{"type": "field", "domain": domains, "outboundTag": "direct"})
 			}
 		}
-		engine = map[string]any{"log": map[string]any{"loglevel": "warning"}, "inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": map[string]any{"auth": "noauth", "udp": true}}}, "outbounds": []any{engine, map[string]any{"tag": "direct", "protocol": "freedom"}}, "routing": map[string]any{"domainStrategy": "AsIs", "rules": rules}}
+		engine = map[string]any{"log": map[string]any{"loglevel": "warning"}, "inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": map[string]any{"auth": "noauth", "udp": true}}}, "outbounds": []any{engine, map[string]any{"tag": "direct", "protocol": "freedom"}, map[string]any{"tag": "quic-fallback", "protocol": "blackhole"}}, "routing": map[string]any{"domainStrategy": "AsIs", "rules": rules}}
 	}
 	configPath := filepath.Join(dir, "engine.json")
 	if e := writeJSONFile(configPath, engine); e != nil {

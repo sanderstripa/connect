@@ -221,3 +221,16 @@ func TestAppFileTransactionRequiresApplyBeforeCommit(t *testing.T) {
 	}
 	assertFileContent(t, filepath.Join(user, "manifest.json"), "new manifest.json")
 }
+
+func TestCheckAppReplacementRejectsInaccessibleTargets(t *testing.T) {
+	dir := t.TempDir()
+	// Invalid package must fail without writing any files to the installed directory.
+	p := &AppPackage{Version: "1.6.0", Files: map[string][]byte{"Connect.exe": []byte("test")}}
+	if err := CheckAppReplacement(p, dir, "", directAppAccess); err == nil {
+		t.Fatal("preflight accepted incomplete package")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("preflight changed install directory")
+	}
+}

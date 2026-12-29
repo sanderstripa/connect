@@ -26,6 +26,13 @@ type appReplacement struct {
 // planAppReplacement preserves both supported extension locations, without
 // creating an extension in a location where the user did not install it.
 // For portable app copies, the uninstaller is not added.
+// CheckAppReplacement validates actual target paths and read permissions while
+// the old UI is still alive, without changing application files.
+func CheckAppReplacement(p *AppPackage, installDir, userExtension string, access AppFileAccess) error {
+	_, err := planAppReplacementWithAccess(p, installDir, userExtension, access)
+	return err
+}
+
 func planAppReplacement(p *AppPackage, installDir, userExtension string) ([]appReplacement, error) {
 	return planAppReplacementWithAccess(p, installDir, userExtension, directAppAccess)
 }

@@ -248,7 +248,11 @@ func (a *App) preparePlatformUpdate(ctx context.Context, p *updates.AppPackage) 
 		if err = os.WriteFile(filepath.Join(root, "restart.json"), raw, 0600); err != nil {
 			return err
 		}
-		_ = os.Remove(filepath.Join(root, "ready"))
+		for _, name := range []string{"ready", "go", "failure.txt"} {
+			if err = os.Remove(filepath.Join(root, name)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
 		cmd := exec.Command(launcher, "--apply-staged-update")
 		cmd.Dir = root
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
@@ -270,6 +274,9 @@ func (a *App) preparePlatformUpdate(ctx context.Context, p *updates.AppPackage) 
 		}()
 		until := time.Now().Add(30 * time.Second)
 		for time.Now().Before(until) {
+			if message, e := os.ReadFile(filepath.Join(root, "failure.txt")); e == nil {
+				return fmt.Errorf("update preflight: %s", message)
+			}
 			if _, err = os.Stat(filepath.Join(root, "ready")); err == nil {
 				if lease != nil {
 					if err = lease.Release(); err != nil {
@@ -301,6 +308,7 @@ func runStagedApplicationUpdate() bool {
 	}
 	if err = applyStagedApplication(root); err != nil {
 		_ = os.WriteFile(filepath.Join(root, "failure.txt"), []byte(err.Error()), 0600)
+		os.Exit(1)
 	}
 	return true
 }
@@ -380,6 +388,9 @@ func applyStagedApplication(root string) error {
 	} else if !errors.Is(regErr, registry.ErrNotExist) {
 		return regErr
 	}
+	if err = updates.CheckAppReplacement(p, filepath.Dir(spec.Executable), userExt, access); err != nil {
+		return fmt.Errorf("verify update files before restart: %w", err)
+	}
 	if err = os.WriteFile(filepath.Join(root, "ready"), []byte("ready"), 0600); err != nil {
 		return err
 	}
@@ -393,11 +404,13 @@ func applyStagedApplication(root string) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	for _, process := range []windows.Handle{ui, helper} {
-		state, err := windows.WaitForSingleObject(process, 30000)
-		if err != nil || state != windows.WAIT_OBJECT_0 {
-			return errors.New("old application did not exit")
-		}
+	if state, e := windows.WaitForSingleObject(ui, 60000); e != nil || state != windows.WAIT_OBJECT_0 {
+		return errors.New("old application window did not exit")
+	}
+	if state, e := windows.WaitForSingleObject(helper, 60000); e != nil || state != windows.WAIT_OBJECT_0 {
+		// Do not touch binaries while a network helper still holds them. It
+		// has already restored networking before the restart was authorized.
+		return errors.New("old network helper did not exit; application files were not changed")
 	}
 	// The browser release message is sent asynchronously. Let the old
 	// native port close before trying to replace the executable.
@@ -431,7 +444,8 @@ func applyStagedApplication(root string) error {
 					e = reverse.Release()
 				}
 				if e != nil {
-					return errors.Join(cause, fmt.Errorf("prepare Chrome rollback: %w", e))
+					cause = errors.Join(cause, fmt.Errorf("prepare Chrome rollback: %w", e))
+					reverse = nil
 				}
 			}
 		}
@@ -442,7 +456,7 @@ func applyStagedApplication(root string) error {
 		}
 		if registered {
 			if e := key.SetStringValue("DisplayVersion", oldVersion); e != nil {
-				return errors.Join(cause, e)
+				cause = errors.Join(cause, e)
 			}
 		}
 		if reverse != nil {
@@ -497,7 +511,12 @@ func applyStagedApplication(root string) error {
 	if err = launchUpdatedApplicationWithHelper(spec.Executable, newHelper, token, spec.Version); err != nil {
 		return fail(err)
 	}
-	return transaction.Commit()
+	if err = transaction.Commit(); err != nil {
+		// The verified startup already succeeded; the running executable must not
+		// be replaced beneath it. Keep the durable journal for diagnosis.
+		return fmt.Errorf("application launched, but journal commit failed: %w", err)
+	}
+	return nil
 }
 
 // Read the restart error using the UI user's token. A medium-integrity

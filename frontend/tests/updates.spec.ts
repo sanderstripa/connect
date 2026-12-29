@@ -5,9 +5,9 @@ const bindings=fs.readFileSync(path.resolve('bindings/github.com/SUDOKU-ASCII/su
 const ids=Object.fromEntries([...bindings.matchAll(/export function (\w+)\([^]*?\$Call.ByID\((\d+)/g)].map(m=>[Number(m[2]),m[1]]));
 test('updates show installed versions, preview releases, per-component updates and rollback',async({page})=>{
  let cfg:any={version:7,activeNodeId:'',nodes:[],routing:{proxyMode:'global',customRules:''},tun:{enabled:true},core:{autoStart:false},ui:{theme:'light',language:'ru'}};
- const versions:any={app:'1.5.3',xray:'v26.11.9',geo:'202612182203',amneziawg:'v1.5.3'};const previous:any={geo:'202612172203'};const calls:any[]=[];let appProgress={phase:'available',downloaded:0,total:0};
+ const versions:any={app:'1.5.3',xray:'v26.11.9',geo:'202612182203',amneziawg:'v1.5.3',tsudoku:'v2.0.0'};const previous:any={geo:'202612172203'};const calls:any[]=[];let appProgress={phase:'available',downloaded:0,total:0};
  let updatesAvailable=false;
- const catalog:any={amneziawg:[{version:'v1.5.3',prerelease:false}],app:[{version:'v1.5.4',prerelease:false},{version:'v1.5.3',prerelease:false},{version:'v1.5.2',prerelease:false}],xray:[{version:'v26.12.1-rc.2',prerelease:true},{version:'v26.12.1',prerelease:false},{version:'v26.11.9',prerelease:false}],geo:[{version:'202612202203',prerelease:false},{version:'202612182203',prerelease:false},{version:'202612172203',prerelease:false}]};
+ const catalog:any={tsudoku:[{version:'v2.0.0',prerelease:false}],amneziawg:[{version:'v1.5.3',prerelease:false}],app:[{version:'v1.5.4',prerelease:false},{version:'v1.5.3',prerelease:false},{version:'v1.5.2',prerelease:false}],xray:[{version:'v26.12.1-rc.2',prerelease:true},{version:'v26.12.1',prerelease:false},{version:'v26.11.9',prerelease:false}],geo:[{version:'202612202203',prerelease:false},{version:'202612182203',prerelease:false},{version:'202612172203',prerelease:false}]};
  page.on('dialog',()=>{throw new Error('Updates must start without a confirmation dialog')});
  await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=req.args.methodName?.split('.').pop()||ids[req.args.methodID];const args=req.args.args||[];
  if(method==='GetConfig')result=cfg;if(method==='GetState')result={running:false,traffic:{recentBandwidth:[]},recentLogs:[],kernel:{}};
@@ -40,8 +40,8 @@ test('updates show installed versions, preview releases, per-component updates a
  await expect(select).toContainText('v26.11.9 · установлена');
  await expect(select).not.toContainText('rc.2');
  await expect(x.getByRole('button',{name:'Актуальная версия',exact:true})).toBeDisabled();
- await expect(page.locator('.update-row')).toHaveCount(4);
- await expect(page.getByRole('button',{name:'Актуальная версия',exact:true})).toHaveCount(4);
+ await expect(page.locator('.update-row')).toHaveCount(5);
+ await expect(page.getByRole('button',{name:'Актуальная версия',exact:true})).toHaveCount(5);
  const geo=page.getByRole('article',{name:'GeoIP / GeoSite',exact:true});
  await expect(geo.getByRole('button',{name:'Актуальная версия',exact:true})).toBeDisabled();
  await expect(geo.getByRole('combobox')).not.toContainText('202612172203');

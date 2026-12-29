@@ -145,12 +145,12 @@ func DefaultConfig(runtimeDir string) *AppConfig {
 		},
 		Tun: defaultTunSettings(runtime.GOOS),
 		Core: CoreSettings{
-			HevBinary:    defaultBinaryPath(runtimeDir, "hev-socks5-tunnel"),
-			WorkingDir:   filepath.Join(runtimeDir, "workspace"),
-			LocalPort:    10808,
-			AllowLAN:     false,
-			LogLevel:     "info",
-			AutoStart:    false,
+			HevBinary:  defaultBinaryPath(runtimeDir, "hev-socks5-tunnel"),
+			WorkingDir: filepath.Join(runtimeDir, "workspace"),
+			LocalPort:  10808,
+			AllowLAN:   false,
+			LogLevel:   "info",
+			AutoStart:  false,
 		},
 		ReverseClient: ReverseClientSettings{
 			ClientID: "",
@@ -315,7 +315,7 @@ func normalizeConfigForOS(cfg *AppConfig, runtimeDir string, goos string) {
 	// Retain only supported profiles when loading older configurations.
 	nodes := cfg.Nodes[:0]
 	for _, node := range cfg.Nodes {
-		if p := protocolOf(node); p == "xray" || p == "amneziawg" {
+		if p := protocolOf(node); p == "xray" || p == "amneziawg" || p == "tsudoku" {
 			nodes = append(nodes, node)
 		} else if node.ID == cfg.ActiveNodeID {
 			cfg.ActiveNodeID = ""
@@ -354,7 +354,7 @@ func defaultTunSettings(goos string) TunSettings {
 	return TunSettings{
 		Enabled:        goos == "windows",
 		InterfaceName:  interfaceName,
-		MTU:            8500,
+		MTU:            1500,
 		IPv4:           "198.18.0.1",
 		IPv6:           "fc00::1",
 		BlockQUIC:      goos == "windows",

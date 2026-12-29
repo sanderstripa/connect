@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-var AppVersion = "1.5.9"
+var AppVersion = "1.6.0"
 
 var operations sync.Mutex
 
@@ -87,6 +87,7 @@ type source struct {
 }
 
 var sources = map[string]source{
+	"tsudoku":   {"SUDOKU-ASCII/tsudoku", "tsudoku-windows-amd64.exe", []string{"tsudoku.exe"}},
 	"amneziawg": {"sanderstripa/connect", "Connect-AmneziaWG-windows-amd64.zip", []string{"awg-client.exe"}},
 	"app":       {"sanderstripa/connect", "Connect-Setup.exe", nil},
 	"xray":      {"XTLS/Xray-core", "Xray-windows-64.zip", []string{"xray.exe"}},
@@ -639,7 +640,9 @@ func (m *Manager) Install(id, version string) (Result, error) {
 			files["Connect-Setup.exe"] = data
 			continue
 		}
-		if id == "geo" {
+		if id == "tsudoku" {
+			files["tsudoku.exe"] = data
+		} else if id == "geo" {
 			files[a.Name] = data
 		} else {
 			files, e = extract(data, src.files)

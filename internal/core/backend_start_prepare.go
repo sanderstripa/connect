@@ -1,8 +1,10 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -50,7 +52,7 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	}
 	plan.node = *node
 	switch protocolOf(plan.node) {
-	case "xray", "amneziawg":
+	case "xray", "amneziawg", "tsudoku":
 	default:
 		return proxyStartPlan{}, fmt.Errorf("unsupported protocol: %s", protocolOf(plan.node))
 	}
@@ -69,9 +71,41 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	}
 	// HEV owns MapDNS for every SOCKS core. Keep its virtual resolver stable
 	// across protocols; a global UDP/443 firewall rule also blocks transports.
-	runtimeConfig.Tun.BlockQUIC = false
+	runtimeConfig.Tun.Enabled = plan.withTun
+	if plan.withTun && runtimeConfig.Tun.MTU > 1500 {
+		runtimeConfig.Tun.MTU = 1500
+	}
 	if protocolOf(plan.node) == "amneziawg" && (runtimeConfig.Routing.ProxyMode != "global" || runtimeConfig.Routing.CustomRulesEnabled) {
 		return proxyStartPlan{}, fmt.Errorf("AmneziaWG: выберите режим Весь трафик / select All traffic")
+	}
+	if plan.withTun && protocolOf(plan.node) == "tsudoku" {
+		// Resolve by the system before capturing traffic. TSudoku otherwise resolves
+		// its own server via DoH after TUN comes up, which can create a routing loop.
+		ip := resolveServerIPFromAddress(plan.node.ServerAddress)
+		if ip == "" {
+			return proxyStartPlan{}, fmt.Errorf("TSudoku: server has no reachable IPv4 endpoint for TUN")
+		}
+		var options map[string]any
+		if err := json.Unmarshal([]byte(plan.node.EngineConfig), &options); err != nil {
+			return proxyStartPlan{}, fmt.Errorf("TSudoku: invalid saved configuration")
+		}
+		if err := validateTSudokuConfig(options); err != nil {
+			return proxyStartPlan{}, err
+		}
+		if options["server"] != plan.node.ServerAddress {
+			return proxyStartPlan{}, fmt.Errorf("TSudoku: server address mismatch")
+		}
+		if ht, ok := options["httpht"].(map[string]any); ok && ht["enable"] == true && (ht["host"] == nil || ht["host"] == "") {
+			ht["host"] = "http://" + plan.node.ServerAddress
+		}
+		_, port, _ := net.SplitHostPort(plan.node.ServerAddress)
+		plan.node.ServerAddress = net.JoinHostPort(ip, port)
+		options["server"] = plan.node.ServerAddress
+		raw, err := json.Marshal(options)
+		if err != nil {
+			return proxyStartPlan{}, err
+		}
+		plan.node.EngineConfig = string(raw)
 	}
 	engineConfigPath, hevConfigPath, localPort, err := writeRuntimeConfigs(b.store, runtimeConfig, plan.node, b.pacURL)
 	if err != nil {
@@ -103,6 +137,8 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	plan.trafficStatsFile = ""
 	plan.routing = runtimeConfig.Routing
 	plan.tun = runtimeConfig.Tun
+	// QUIC fallback is enforced inside Xray; never block physical UDP/443.
+	plan.tun.BlockQUIC = false
 	plan.portForwards = append([]PortForwardRule(nil), runtimeConfig.PortForwards...)
 	return plan, nil
 }

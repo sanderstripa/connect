@@ -109,7 +109,9 @@ func (b *Backend) installBundledRuntimeDir(destDir string) error {
 			continue
 		}
 		name := ent.Name()
-        if strings.EqualFold(name,"sudoku.exe") || name=="sudoku" { continue }
+		if strings.EqualFold(name, "sudoku.exe") || name == "sudoku" {
+			continue
+		}
 		if hostExe != "" && strings.EqualFold(name, hostExe) {
 			continue
 		}
@@ -157,7 +159,9 @@ func (b *Backend) installBundledRuntimeFromEmbeddedFS(destDir string) error {
 			continue
 		}
 		name := ent.Name()
-        if strings.EqualFold(name,"sudoku.exe") || name=="sudoku" { continue }
+		if strings.EqualFold(name, "sudoku.exe") || name == "sudoku" {
+			continue
+		}
 		srcPath := path.Join(srcDir, name)
 		content, err := fs.ReadFile(b.bundledRuntimeFS, srcPath)
 		if err != nil {
@@ -242,7 +246,7 @@ func bundledFileMode(name string) os.FileMode {
 		return 0o644
 	}
 	lower := strings.ToLower(name)
-	if lower == "xray" || lower == "hev-socks5-tunnel" || strings.HasSuffix(lower, ".exe") {
+	if lower == "xray" || lower == "tsudoku" || lower == "hev-socks5-tunnel" || strings.HasSuffix(lower, ".exe") {
 		return 0o755
 	}
 	return 0o644

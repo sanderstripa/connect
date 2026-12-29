@@ -14,3 +14,5 @@ Full application source, including reproducible build scripts, is provided in th
 
 * Xray-core 26.3.27 — https://github.com/XTLS/Xray-core ; MPL-2.0. Official license is bundled with the core.
 * AmneziaWG Go v3.1.20260828 — https://github.com/amnezia-vpn/amneziawg-go ; MIT. License is bundled as AmneziaWG-LICENSE.txt. The gVisor userspace stack is Apache-2.0; Google btree and Go networking libraries are BSD-3-Clause. Dependency versions are in go.mod/go.sum.
+
+* TSudoku v2.0.0 — https://github.com/SUDOKU-ASCII/tsudoku/tree/v2.0.0 ; GPL-3.0. Unmodified upstream executable, license and corresponding source at the pinned tag.

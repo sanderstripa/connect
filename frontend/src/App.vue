@@ -140,7 +140,7 @@ const english: Record<string,string> = {
   "Название": "Name",
   "· необязательно": "· optional",
   "Мой сервер": "My server",
-  "vless://, vmess://, trojan://, .conf AmneziaWG": "vless://, vmess://, trojan:// or AmneziaWG .conf",
+  "vless://, vmess://, trojan://, tsudoku://, .conf AmneziaWG": "vless://, vmess://, trojan://, tsudoku:// or AmneziaWG .conf",
   "Xray с xhttp · AmneziaWG .conf": "Xray with xhttp · AmneziaWG .conf",
   "Добавление…": "Adding…",
   "Сервер добавлен": "Server added",
@@ -779,7 +779,7 @@ onBeforeUnmount(() => {
             id="link"
             v-model="link"
             autofocus
-            :placeholder="tr('vless://, vmess://, trojan://, .conf AmneziaWG')"
+            :placeholder="tr('vless://, vmess://, trojan://, tsudoku://, .conf AmneziaWG')"
             rows="4"
             required
             :disabled="busy"

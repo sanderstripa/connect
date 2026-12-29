@@ -117,7 +117,7 @@ func configChangeRequiresRestart(prev AppConfig, next AppConfig) bool {
 
 func (b *Backend) UpsertNode(node NodeConfig) (NodeConfig, error) {
 	switch protocolOf(node) {
-	case "xray", "amneziawg":
+	case "xray", "amneziawg", "tsudoku":
 	default:
 		return NodeConfig{}, fmt.Errorf("unsupported protocol: %s", protocolOf(node))
 	}
