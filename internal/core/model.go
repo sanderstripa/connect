@@ -81,7 +81,6 @@ type TunSettings struct {
 }
 
 type CoreSettings struct {
-	SudokuBinary string `json:"sudokuBinary"`
 	HevBinary    string `json:"hevBinary"`
 	WorkingDir   string `json:"workingDir"`
 	LocalPort    int    `json:"localPort"`

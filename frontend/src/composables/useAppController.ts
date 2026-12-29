@@ -3,7 +3,6 @@ import { Clipboard, Events } from '@wailsio/runtime'
 import { backendApi } from '../api'
 import { confirmDestructiveAction } from '../dialogs'
 import { useI18n } from '../i18n'
-import { canonicalizeAsciiMode } from '../sudoku/asciiMode'
 import type {
   AppConfig,
   LANProxyInfo,
@@ -139,7 +138,6 @@ const config = reactive<AppConfig>({
   routing: { proxyMode: 'pac', ruleUrls: [...defaultPacRuleUrls], customRulesEnabled: false, customRules: '' },
   tun: defaultTunConfig(isMacLike, isWindowsLike),
   core: {
-    sudokuBinary: '',
     hevBinary: '',
     workingDir: '',
     localPort: 1080,
@@ -846,64 +844,8 @@ const closeNodeEditor = () => {
   nodeEditorOpen.value = false
 }
 
-type ShortlinkPayload = {
-  h?: string
-  p?: number
-  k?: string
-  a?: string
-  e?: string
-  m?: number
-  x?: boolean
-  t?: string
-  ts?: string[]
-  hd?: boolean
-  hm?: string
-  ht?: boolean
-  hh?: string
-  hy?: string
-  hx?: string
-}
-
-const decodeRawUrlBase64 = (raw: string): string => {
-  const normalized = raw.replace(/-/g, '+').replace(/_/g, '/')
-  const padLen = (4 - (normalized.length % 4)) % 4
-  const padded = normalized + '='.repeat(padLen)
-  const bin = window.atob(padded)
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
-  return new TextDecoder().decode(bytes)
-}
-
-const applyShortlinkToEditable = (link: string, nameOverride = '', preferHostAsName = false) => {
-  const raw = link.trim()
-  if (!raw.startsWith('sudoku://')) {
-    throw new Error(t('invalidShortlinkScheme'))
-  }
-  const payloadText = decodeRawUrlBase64(raw.slice('sudoku://'.length))
-  const payload = JSON.parse(payloadText) as ShortlinkPayload
-  if (!payload.h || !payload.p || !payload.k) {
-    throw new Error(t('shortlinkMissingFields'))
-  }
-
-  editableNode.serverAddress = `${payload.h}:${payload.p}`
-  editableNode.key = payload.k
-  editableNode.aead = payload.e || 'chacha20-poly1305'
-  editableNode.ascii = canonicalizeAsciiMode(payload.a || '')
-  editableNode.localPort = payload.m && payload.m > 0 ? payload.m : config.core.localPort
-  editableNode.enablePureDownlink = !payload.x
-  editableNode.customTable = ''
-  editableNode.customTables = normalizedCustomTables(payload.ts, payload.t || '')
-  editableNode.httpMask.disable = !!payload.hd
-  editableNode.httpMask.mode = payload.hm || 'auto'
-  editableNode.httpMask.tls = payload.ht ?? true
-  editableNode.httpMask.host = payload.hh || ''
-  editableNode.httpMask.pathRoot = payload.hy || ''
-  editableNode.multiplex = payload.hx || 'auto'
-
-  if (nameOverride.trim()) {
-    editableNode.name = nameOverride.trim()
-  } else if (preferHostAsName || !editableNode.name.trim()) {
-    editableNode.name = payload.h
-  }
+const applyShortlinkToEditable = (_link: string, _nameOverride = '', _preferHostAsName = false) => {
+  throw new Error(t('invalidShortlinkScheme'))
 }
 
 const parseShortlinkFromInput = () => {
@@ -973,7 +915,7 @@ const canHandleNodePaste = (target: EventTarget | null): boolean => {
 
 const importNodeFromShortlink = async (rawText: string) => {
   const link = rawText.trim()
-  if (!link.startsWith('sudoku://')) return
+  if (!/^(vless|vmess|trojan|awg|vpn):\/\//i.test(link)) return
   busy.value = true
   try {
     const node = await backendApi.importShortLink('', link)
@@ -994,7 +936,7 @@ const onWindowPaste = (event: ClipboardEvent) => {
   if (currentTab.value !== 'nodes') return
   if (!canHandleNodePaste(event.target)) return
   const text = event.clipboardData?.getData('text/plain') ?? event.clipboardData?.getData('text') ?? ''
-  if (!text.trim().startsWith('sudoku://')) return
+  if (!/^(vless|vmess|trojan|awg|vpn):\/\//i.test(text.trim())) return
   event.preventDefault()
   void importNodeFromShortlink(text)
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -16,11 +15,11 @@ type proxyStartPlan struct {
 	runtimeConfig     *AppConfig
 	runtimeWarnings   []string
 	withTun           bool
-	sudokuConfigPath  string
+	engineConfigPath  string
 	hevConfigPath     string
 	localPort         int
 	workDir           string
-	sudokuBinary      string
+	engineBinary      string
 	hevBinary         string
 	coreLogLevel      string
 	trafficStatsFile  string
@@ -51,7 +50,7 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	}
 	plan.node = *node
 	switch protocolOf(plan.node) {
-	case "sudoku", "xray", "amneziawg":
+	case "xray", "amneziawg":
 	default:
 		return proxyStartPlan{}, fmt.Errorf("unsupported protocol: %s", protocolOf(plan.node))
 	}
@@ -74,7 +73,7 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	if protocolOf(plan.node) == "amneziawg" && (runtimeConfig.Routing.ProxyMode != "global" || runtimeConfig.Routing.CustomRulesEnabled) {
 		return proxyStartPlan{}, fmt.Errorf("AmneziaWG: выберите режим Весь трафик / select All traffic")
 	}
-	sudokuConfigPath, hevConfigPath, localPort, err := writeRuntimeConfigs(b.store, runtimeConfig, plan.node, b.pacURL)
+	engineConfigPath, hevConfigPath, localPort, err := writeRuntimeConfigs(b.store, runtimeConfig, plan.node, b.pacURL)
 	if err != nil {
 		b.setStartErrorLocked(err)
 		return proxyStartPlan{}, err
@@ -82,32 +81,26 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 
 	plan.runtimeConfig = runtimeConfig
 	plan.runtimeWarnings = warnings
-	plan.sudokuConfigPath = sudokuConfigPath
+	plan.engineConfigPath = engineConfigPath
 	plan.hevConfigPath = hevConfigPath
 	plan.localPort = localPort
 	plan.workDir = runtimeConfig.Core.WorkingDir
-	plan.sudokuBinary = runtimeConfig.Core.SudokuBinary
-	if protocolOf(plan.node) != "sudoku" {
-		plan.sudokuBinary = defaultBinaryPath(b.store.RuntimeDir(), engineName(plan.node))
-		if fileMissing(plan.sudokuBinary) {
-			return proxyStartPlan{}, fmt.Errorf("ядро %s не найдено", protocolOf(plan.node))
-		}
+	plan.engineBinary = defaultBinaryPath(b.store.RuntimeDir(), engineName(plan.node))
+	if fileMissing(plan.engineBinary) {
+		return proxyStartPlan{}, fmt.Errorf("ядро %s не найдено", protocolOf(plan.node))
 	}
 	componentName := protocolOf(plan.node)
 	componentFile := componentName + ".exe"
 	if componentName == "amneziawg" {
 		componentFile = "awg-client.exe"
 	}
-	plan.sudokuBinary, err = b.resolveComponentLocked(componentName, componentFile, plan.sudokuBinary)
+	plan.engineBinary, err = b.resolveComponentLocked(componentName, componentFile, plan.engineBinary)
 	if err != nil {
 		return proxyStartPlan{}, err
 	}
 	plan.hevBinary = runtimeConfig.Core.HevBinary
 	plan.coreLogLevel = runtimeConfig.Core.LogLevel
-	plan.trafficStatsFile = filepath.Join(b.store.RuntimeDir(), "traffic_stats.json")
-	if protocolOf(plan.node) != "sudoku" {
-		plan.trafficStatsFile = ""
-	}
+	plan.trafficStatsFile = ""
 	plan.routing = runtimeConfig.Routing
 	plan.tun = runtimeConfig.Tun
 	plan.portForwards = append([]PortForwardRule(nil), runtimeConfig.PortForwards...)
@@ -251,14 +244,4 @@ func (b *Backend) teardownStaleTunState(platform string, routeState *routeContex
 	b.emitStateLocked()
 	b.mu.Unlock()
 	return nil
-}
-
-func baseCoreEnvironment(logLevel, trafficStatsFile, ruleCacheDir string) []string {
-	return []string{
-		"SUDOKU_LOG_LEVEL=" + logLevel,
-		"SUDOKU_TRAFFIC_REPORT=1",
-		"SUDOKU_TRAFFIC_INTERVAL_MS=1000",
-		"SUDOKU_TRAFFIC_FILE=" + trafficStatsFile,
-		"SUDOKU_RULE_CACHE_DIR=" + ruleCacheDir,
-	}
 }

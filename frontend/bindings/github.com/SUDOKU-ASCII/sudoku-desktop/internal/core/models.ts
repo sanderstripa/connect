@@ -193,7 +193,6 @@ export class BandwidthSample {
 }
 
 export class CoreSettings {
-    "sudokuBinary": string;
     "hevBinary": string;
     "workingDir": string;
     "localPort": number;
@@ -203,9 +202,6 @@ export class CoreSettings {
 
     /** Creates a new CoreSettings instance. */
     constructor($$source: Partial<CoreSettings> = {}) {
-        if (!("sudokuBinary" in $$source)) {
-            this["sudokuBinary"] = "";
-        }
         if (!("hevBinary" in $$source)) {
             this["hevBinary"] = "";
         }

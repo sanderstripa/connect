@@ -29,8 +29,7 @@ jobs:
           Copy-Item verified/bin/Connect-Setup.exe $setup
           Compress-Archive verified/bin/Connect.exe $zip
           $files=@($setup,$zip,'verified/bin/Connect-Chrome.zip','verified/bin/Connect-AmneziaWG-windows-amd64.zip')
-          $files+=@(Get-ChildItem verified/bin/Connect-Sudoku-*-windows-amd64.zip | ForEach-Object{$_.FullName})
-          if($files.Count -ne 5){throw 'Unexpected component count'}
+          if($files.Count -ne 4){throw 'Unexpected component count'}
           $sums=foreach($file in $files){"$((Get-FileHash $file).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"}
           $sums | Set-Content SHA256SUMS.txt -Encoding ascii
           $tag="v$($c.version)"

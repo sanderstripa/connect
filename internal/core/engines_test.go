@@ -39,7 +39,7 @@ func TestRemovedProtocolImportRejected(t *testing.T) {
 
 func TestNormalizeRemovesUnsupportedProfiles(t *testing.T) {
 	cfg := &AppConfig{ActiveNodeID: "removed", Nodes: []NodeConfig{
-		{ID: "removed", Protocol: "mist"}, {ID: "kept", Protocol: "xray"},
+		{ID: "removed", Protocol: "mist"}, {ID: "legacy", Protocol: "sudoku"}, {ID: "implicit"}, {ID: "kept", Protocol: "xray"},
 	}}
 	normalizeConfigForOS(cfg, t.TempDir(), "windows")
 	if len(cfg.Nodes) != 1 || cfg.Nodes[0].ID != "kept" || cfg.ActiveNodeID != "kept" {

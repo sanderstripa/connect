@@ -23,7 +23,7 @@ endif
 
 HEV_VERSION ?= 2.17.1
 
-.PHONY: help frontend core core-clean-foreign core-sudoku core-hev dev build bundle
+.PHONY: help frontend core core-clean-foreign core-hev dev build bundle
 
 ensure-wails:
 ifeq ($(GOOS),windows)
@@ -49,7 +49,7 @@ ifeq ($(GOOS),windows)
 core:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/core.ps1 -What all
 else
-core: core-clean-foreign core-sudoku core-hev
+core: core-clean-foreign core-hev
 endif
 
 core-clean-foreign:
@@ -60,12 +60,6 @@ else
 	@find runtime/bin -mindepth 1 -maxdepth 1 -type d ! -name "$(PLATFORM_DIR)" -exec rm -rf {} +
 endif
 
-core-sudoku:
-ifeq ($(GOOS),windows)
-	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/core.ps1 -What sudoku
-else
-	GOOS=$(GOOS) GOARCH=$(GOARCH) ./scripts/build_sudoku_target.sh
-endif
 
 core-hev:
 ifeq ($(GOOS),windows)

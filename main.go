@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/core"
-	"github.com/SUDOKU-ASCII/sudoku/pkg/logx"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -314,7 +313,7 @@ func main() {
 	app.Event.On("tray:quit", func(_ *application.CustomEvent) { go requestQuit() })
 	err := app.Run()
 	if err != nil {
-		logx.Errorf("Desktop", "wails run failed: %v", err)
+		fmt.Fprintf(os.Stderr, "wails run failed: %v\n", err)
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

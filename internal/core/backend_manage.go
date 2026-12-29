@@ -46,32 +46,7 @@ func (b *Backend) SwitchNode(nodeID string) error {
 }
 
 func (b *Backend) StartReverseForwarder() error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.revProc.IsRunning() {
-		return nil
-	}
-	if err := b.ensureCoreBinariesLocked(); err != nil {
-		b.state.LastError = err.Error()
-		b.emitStateLocked()
-		return err
-	}
-	if strings.TrimSpace(b.cfg.ReverseForward.DialURL) == "" {
-		return errors.New("reverse dial URL is empty")
-	}
-	if strings.TrimSpace(b.cfg.ReverseForward.ListenAddr) == "" {
-		return errors.New("reverse listen address is empty")
-	}
-	args := []string{"-rev-dial", b.cfg.ReverseForward.DialURL, "-rev-listen", b.cfg.ReverseForward.ListenAddr}
-	if b.cfg.ReverseForward.Insecure {
-		args = append(args, "-rev-insecure")
-	}
-	if err := b.revProc.Start(b.cfg.Core.SudokuBinary, args, []string{"SUDOKU_LOG_LEVEL=" + b.cfg.Core.LogLevel}, b.cfg.Core.WorkingDir, b.onReverseLog); err != nil {
-		return err
-	}
-	b.state.ReverseRunning = true
-	b.emitStateLocked()
-	return nil
+ return errors.New("reverse forwarder is unavailable for supported protocols")
 }
 
 func (b *Backend) StopReverseForwarder() error {
@@ -165,7 +140,7 @@ func (b *Backend) ProbeNode(nodeID string) (LatencyResult, error) {
 	if node == nil {
 		return LatencyResult{}, fmt.Errorf("node not found")
 	}
-	result := probeNodeLatency(nodeCopy, *cfg)
+	result := probeNodeLatency(nodeCopy, *cfg, b.store.RuntimeDir())
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.latencyByID[nodeID] = result
@@ -190,7 +165,7 @@ func (b *Backend) ProbeAllNodes() []LatencyResult {
 	b.mu.Unlock()
 	results := make([]LatencyResult, 0, len(nodes))
 	for _, node := range nodes {
-		results = append(results, probeNodeLatency(node, *cfg))
+		results = append(results, probeNodeLatency(node, *cfg, b.store.RuntimeDir()))
 	}
 	sortLatencyResults(results)
 	b.mu.Lock()

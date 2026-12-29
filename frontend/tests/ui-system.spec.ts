@@ -16,7 +16,7 @@ test('font asset and native shell dimensions remain unchanged',()=>{
 });
 
 test('Soulu colours and window controls retain settings-only preferences and keyboard focus',async({page})=>{
- const cfg:any={version:7,activeNodeId:'s',nodes:[{id:'s',name:'UI fixture',protocol:'sudoku',serverAddress:'example.test:443'}],routing:{proxyMode:'global'},tun:{enabled:true},core:{autoStart:false},ui:{theme:'light',language:'ru'}};
+ const cfg:any={version:7,activeNodeId:'s',nodes:[{id:'s',name:'UI fixture',protocol:'xray',serverAddress:'example.test:443'}],routing:{proxyMode:'global'},tun:{enabled:true},core:{autoStart:false},ui:{theme:'light',language:'ru'}};
  await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=ids[req.args.methodID];if(method==='GetConfig')result=cfg;if(method==='SaveConfig')Object.assign(cfg,req.args.args[0]);if(method==='GetState')result={running:false,traffic:{recentBandwidth:[]},kernel:{},recentLogs:[]}}await route.fulfill({contentType:'application/json',body:JSON.stringify(result)})});
  await page.goto('/');await expect(page.locator('.titlebar button')).toHaveCount(2);await expect(page.locator('.titlebar')).toHaveCSS('height','54px');
  await expect(page.locator('footer')).toHaveCount(0);await expect(page.locator('.titlebar')).toHaveCSS('border-bottom-width','0px');

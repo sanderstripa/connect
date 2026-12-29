@@ -9,7 +9,7 @@ async function setup(page:Page,{empty=false,failed=false,handoff=false}={}){
   const type=name.endsWith('.css')?'text/css':name.endsWith('.js')?'text/javascript':name.endsWith('.ttf')?'font/ttf':name.endsWith('.png')?'image/png':'text/html';await route.fulfill({contentType:type,body:await fs.readFile(file)});
  });
  await page.addInitScript(({empty,failed,handoff})=>{
-  const state:any={ok:true,connected:false,desired:false,busy:false,activeNodeId:'s',confirmDesktop:handoff,nodes:empty?[]:[{id:'x',name:'Amsterdam-Chrome',protocol:'xray'},{id:'s',name:'203.0.113.20',protocol:'sudoku'},{id:'m',name:'Мой AmneziaWG',protocol:'amneziawg'}]};
+  const state:any={ok:true,connected:false,desired:false,busy:false,activeNodeId:'s',confirmDesktop:handoff,nodes:empty?[]:[{id:'x',name:'Amsterdam-Chrome',protocol:'xray'},{id:'s',name:'203.0.113.20',protocol:'xray'},{id:'m',name:'Мой AmneziaWG',protocol:'amneziawg'}]};
   if(handoff)window.close=()=>{};
   const listeners:any[]=[];(window as any).calls=[];
   (window as any).chrome={runtime:{async sendMessage(m:any){
@@ -20,8 +20,8 @@ async function setup(page:Page,{empty=false,failed=false,handoff=false}={}){
    if(m.action==='disconnect'){state.connected=false;state.desired=false;}
    if(m.action==='delete'){state.nodes=state.nodes.filter((n:any)=>n.id!==m.nodeId);if(state.activeNodeId===m.nodeId){state.connected=false;state.desired=false;}}
    if(m.action==='import'){
-    const p=m.link.startsWith('[Interface]')?'amneziawg':m.link.startsWith('sudoku://')?'sudoku':m.link.startsWith('vless://')?'xray':'';
-    if(!p){state.ok=false;state.error='Некорректная ссылка';}else state.nodes.push({id:'new-'+state.nodes.length,name:m.name||(p==='sudoku'?'203.0.113.20':'Мой '+p),protocol:p});
+    const p=m.link.startsWith('[Interface]')?'amneziawg':m.link.startsWith('vless://')?'xray':'';
+    if(!p){state.ok=false;state.error='Некорректная ссылка';}else state.nodes.push({id:'new-'+state.nodes.length,name:m.name||('Мой '+p),protocol:p});
    }
    if(m.action==='cancel-handoff')state.confirmDesktop=false;
    const copy=JSON.parse(JSON.stringify(state));for(const fn of listeners)fn({view:{newValue:copy}},'local');return copy;
@@ -33,7 +33,7 @@ async function assertFits(page:Page){expect(await page.evaluate(()=>document.doc
 
 test('compact popup switches profiles exclusively without a settings tab',async({page})=>{
  await setup(page);await expect(page.locator('.profile [role=switch]')).toHaveCount(3);await expect(page.locator('#power,#settings')).toHaveCount(0);
- const x=page.getByRole('switch',{name:'Xray — Amsterdam-Chrome'}),s=page.getByRole('switch',{name:'Sudoku — 203.0.113.20'});
+ const x=page.getByRole('switch',{name:'Xray — Amsterdam-Chrome'}),s=page.getByRole('switch',{name:'Xray — 203.0.113.20'});
  await x.click();await expect(s).toBeDisabled();await expect(x).toHaveAttribute('aria-checked','true');await expect(page.locator('.profile [role=switch][aria-checked=true]')).toHaveCount(1);
  await s.click();await expect(s).toHaveAttribute('aria-checked','true');await expect(x).toHaveAttribute('aria-checked','false');await expect(page.locator('.profile [role=switch][aria-checked=true]')).toHaveCount(1);
  expect(await page.evaluate(()=>(window as any).calls.filter((m:any)=>m.action==='activate').map((m:any)=>m.nodeId))).toEqual(['x','s']);
@@ -46,14 +46,14 @@ test('empty popup imports links in place with automatic protocol detection',asyn
  await setup(page,{empty:true});await expect(page.locator('.profile [role=switch]')).toHaveCount(0);await expect(page.getByRole('button',{name:'Добавить',exact:true})).toBeVisible();
  const url=page.url();await page.getByRole('button',{name:'Добавить',exact:true}).click();await expect(page.getByRole('heading',{name:'Добавить соединение'})).toBeVisible();
  await page.getByLabel('Ссылка или конфигурация').fill('invalid');await page.getByRole('button',{name:'Добавить',exact:true}).click();await expect(page.getByRole('alert')).toHaveText('Некорректная ссылка');await expect(page.locator('#link')).toHaveValue('invalid');
- for(const [link,protocol,name]of [['sudoku://example','Sudoku','203.0.113.20'],['vless://example','Xray','Amsterdam-Chrome'],['[Interface]\nPrivateKey=test','AmneziaWG','Мой AmneziaWG']]){
+ for(const [link,protocol,name]of [['vless://example','Xray','Amsterdam-Chrome'],['[Interface]\nPrivateKey=test','AmneziaWG','Мой AmneziaWG']]){
   if(await page.locator('#editor').isHidden())await page.getByRole('button',{name:'Добавить',exact:true}).click();
   await page.getByLabel('Ссылка или конфигурация').fill(link);await expect(page.locator('#detected')).toHaveText('Протокол · '+protocol);
   await page.locator('#name').fill(name);await assertFits(page);
   if(protocol==='Xray'&&process.env.SUDOKU_PREVIEW_DIR)await page.locator('body').screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,'chrome-add.png')});
   await page.getByRole('button',{name:'Добавить',exact:true}).click();await expect(page.getByRole('switch',{name:protocol+' — '+name})).toBeVisible();await expect(page.locator('#editor')).toBeHidden();expect(page.url()).toBe(url);
  }
- await expect(page.locator('.profile [role=switch]')).toHaveCount(3);await expect(page.locator('.profile [role=switch][aria-checked=true]')).toHaveCount(0);
+ await expect(page.locator('.profile [role=switch]')).toHaveCount(2);await expect(page.locator('.profile [role=switch][aria-checked=true]')).toHaveCount(0);
 });
 
 test('failed connect stays visibly off and offers explicit release of blocked traffic',async({page})=>{

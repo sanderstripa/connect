@@ -10,7 +10,7 @@ Future coordinated updates in Connect reload the installed extension automatical
 
 The desktop window does not need to be running. Chrome starts its own local
 helper. Profiles are separate: %APPDATA%\connect-chrome\config.json. If the other Connect client is already connected, Connect asks before transferring the connection.
-Supported: Sudoku links/subscriptions, VLESS/VMess/Trojan including xhttp,
+Supported: VLESS/VMess/Trojan including xhttp,
 and AmneziaWG .conf profiles.
 
 This component protects Chrome proxy-compatible traffic, not the whole OS.

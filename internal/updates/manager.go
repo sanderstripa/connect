@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"debug/buildinfo"
 	"debug/pe"
 	"encoding/hex"
 	"encoding/json"
@@ -19,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,61 +90,14 @@ var sources = map[string]source{
 	"amneziawg": {"sanderstripa/connect", "Connect-AmneziaWG-windows-amd64.zip", []string{"awg-client.exe"}},
 	"app":       {"sanderstripa/connect", "Connect-Setup.exe", nil},
 	"xray":      {"XTLS/Xray-core", "Xray-windows-64.zip", []string{"xray.exe"}},
-	"sudoku":    {"sanderstripa/connect", "Connect-Sudoku-", []string{"sudoku.exe"}},
 	"geo":       {"Loyalsoldier/v2ray-rules-dat", "", []string{"geoip.dat", "geosite.dat"}},
 }
 
-// Compatible packages keep the upstream protocol version separate from the
-// Connect adapter build so adapter-only fixes remain selectable updates.
-func sudokuPackageVersion(name string) string {
-	const prefix, suffix = "Connect-Sudoku-", "-windows-amd64.zip"
-	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) {
-		return ""
-	}
-	v := strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix)
-	if !regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:[-.][0-9A-Za-z.-]+)?$`).MatchString(v) {
-		return ""
-	}
-	return v
-}
 func wantedAsset(id, name string) bool {
 	if id == "app" {
 		return name == "Connect-Setup.exe" || regexp.MustCompile(`^Connect-[0-9]+\.[0-9]+\.[0-9]+-Release-x64\.exe$`).MatchString(name)
 	}
-	if id == "sudoku" {
-		return sudokuPackageVersion(name) != ""
-	}
 	return name == sources[id].asset
-}
-func compatibleSudokuBuild(info *debug.BuildInfo) bool {
-	if info == nil {
-		return false
-	}
-	adapters, mitigation := false, false
-	for _, setting := range info.Settings {
-		if setting.Key == "-tags" {
-			for _, tag := range strings.Split(setting.Value, ",") {
-				adapters = adapters || tag == "sudoku_patch"
-			}
-		}
-		if setting.Key == "DefaultGODEBUG" {
-			for _, value := range strings.Split(setting.Value, ",") {
-				mitigation = mitigation || value == "multipathtcp=0"
-			}
-		}
-	}
-	return adapters && mitigation
-}
-func (m *Manager) compatibleSudoku(g *generation) bool {
-	if g == nil || g.Disabled {
-		return false
-	}
-	dir, err := m.slot("sudoku", g)
-	if err != nil {
-		return false
-	}
-	info, err := buildinfo.ReadFile(filepath.Join(dir, "sudoku.exe"))
-	return err == nil && compatibleSudokuBuild(info)
 }
 
 func requiredFiles(id string) []string {
@@ -297,10 +248,7 @@ func (m *Manager) catalog(ctx context.Context, id string, preview bool) ([]Relea
 		for _, name := range required {
 			found := false
 			for _, a := range r.Assets {
-				if (a.Name == name || ((id == "sudoku" || id == "app") && wantedAsset(id, a.Name))) && validDigest(a.Digest) {
-					if id == "sudoku" {
-						version = sudokuPackageVersion(a.Name) + "+connect." + strings.TrimPrefix(r.Tag, "v")
-					}
+				if (a.Name == name || ((id == "app") && wantedAsset(id, a.Name))) && validDigest(a.Digest) {
 					found = true
 				}
 			}
@@ -426,7 +374,7 @@ func (m *Manager) Resolve(id, name, fallback string) (string, error) {
 	if e = m.validate(id, s.Current); e != nil {
 		return "", e
 	}
-	if s.Current.Disabled || (id == "sudoku" && !m.compatibleSudoku(s.Current)) {
+	if s.Current.Disabled {
 		return fallback, nil
 	}
 	if _, ok := s.Current.Hashes[name]; !ok {
@@ -449,7 +397,7 @@ func (m *Manager) Status(id string, check, preview bool) Component {
 	if e != nil {
 		c.Error = e.Error()
 	} else if m.preferBundle(id, s) {
-		if m.validate(id, s.Current) == nil && (id != "sudoku" || m.compatibleSudoku(s.Current)) {
+		if m.validate(id, s.Current) == nil {
 			c.Previous = s.Current.Version
 		}
 	} else {
@@ -487,13 +435,6 @@ func (m *Manager) Status(id string, check, preview bool) Component {
 	}
 	// A raw upstream update lacks desktop adapters. Keep its immutable slot
 	// intact, but report and run the bundled compatible baseline instead.
-	if id == "sudoku" && s.Current != nil && !m.compatibleSudoku(s.Current) && c.Error == "" {
-		c.Installed = m.Baselines[id].Version
-		c.Build = m.Baselines[id].Build
-	}
-	if id == "sudoku" && s.Previous != nil && !m.preferBundle(id, s) && !m.compatibleSudoku(s.Previous) {
-		c.Previous = ""
-	}
 	if check {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
@@ -707,12 +648,6 @@ func (m *Manager) Install(id, version string) (Result, error) {
 			}
 		}
 	}
-	if id == "sudoku" {
-		info, err := buildinfo.Read(bytes.NewReader(files["sudoku.exe"]))
-		if err != nil || !compatibleSudokuBuild(info) {
-			return Result{}, errors.New("Sudoku package lacks required desktop adapters or MPTCP mitigation")
-		}
-	}
 	g, e := m.store(id, version, files)
 	if e != nil {
 		return Result{}, e
@@ -783,9 +718,6 @@ func (m *Manager) Rollback(id string) (Result, error) {
 	}
 	if s.Previous == nil {
 		return Result{}, errors.New("no previous installed version")
-	}
-	if id == "sudoku" && !m.compatibleSudoku(s.Previous) {
-		return Result{}, errors.New("previous Sudoku package lacks the required Connect adapters")
 	}
 	if e = m.validate(id, s.Previous); e != nil {
 		return Result{}, e

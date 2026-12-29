@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const configVersion = 7
+const configVersion = 8
 
 type Store struct {
 	rootDir    string
@@ -145,7 +145,6 @@ func DefaultConfig(runtimeDir string) *AppConfig {
 		},
 		Tun: defaultTunSettings(runtime.GOOS),
 		Core: CoreSettings{
-			SudokuBinary: defaultBinaryPath(runtimeDir, "sudoku"),
 			HevBinary:    defaultBinaryPath(runtimeDir, "hev-socks5-tunnel"),
 			WorkingDir:   filepath.Join(runtimeDir, "workspace"),
 			LocalPort:    10808,
@@ -293,9 +292,6 @@ func normalizeConfigForOS(cfg *AppConfig, runtimeDir string, goos string) {
 	if strings.TrimSpace(cfg.Core.WorkingDir) == "" {
 		cfg.Core.WorkingDir = filepath.Join(runtimeDir, "workspace")
 	}
-	if strings.TrimSpace(cfg.Core.SudokuBinary) == "" {
-		cfg.Core.SudokuBinary = defaultBinaryPath(runtimeDir, "sudoku")
-	}
 	if strings.TrimSpace(cfg.Core.HevBinary) == "" {
 		cfg.Core.HevBinary = defaultBinaryPath(runtimeDir, "hev-socks5-tunnel")
 	}
@@ -319,7 +315,7 @@ func normalizeConfigForOS(cfg *AppConfig, runtimeDir string, goos string) {
 	// Retain only supported profiles when loading older configurations.
 	nodes := cfg.Nodes[:0]
 	for _, node := range cfg.Nodes {
-		if p := protocolOf(node); p == "sudoku" || p == "xray" || p == "amneziawg" {
+		if p := protocolOf(node); p == "xray" || p == "amneziawg" {
 			nodes = append(nodes, node)
 		} else if node.ID == cfg.ActiveNodeID {
 			cfg.ActiveNodeID = ""
@@ -383,7 +379,7 @@ func normalizeNode(node *NodeConfig, fallbackPort int) {
 		return
 	}
 	if node.Protocol == "" {
-		node.Protocol = "sudoku"
+		node.Protocol = "unsupported"
 	}
 	if node.LocalPort <= 0 {
 		node.LocalPort = fallbackPort
@@ -391,7 +387,6 @@ func normalizeNode(node *NodeConfig, fallbackPort int) {
 	if node.AEAD == "" {
 		node.AEAD = "chacha20-poly1305"
 	}
-	node.ASCII = normalizeASCII(node.ASCII)
 	if node.PaddingMin < 0 {
 		node.PaddingMin = 0
 	}

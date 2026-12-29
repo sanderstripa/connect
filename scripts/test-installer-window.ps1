@@ -12,7 +12,7 @@ public static class InstallerWindowProbe {
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
  public static IntPtr Find(uint processId) {
   IntPtr result=IntPtr.Zero;
-  EnumWindows((h,p)=>{uint owner;GetWindowThreadProcessId(h,out owner);if(owner==processId){var title=new StringBuilder(256);GetWindowText(h,title,256);if(title.ToString()=="CONNECT VPN"){result=h;return false;}}return true;},IntPtr.Zero);
+  EnumWindows((h,p)=>{uint owner;GetWindowThreadProcessId(h,out owner);if(owner==processId){var title=new StringBuilder(256);GetWindowText(h,title,256);if(title.ToString()=="Connect VPN"){result=h;return false;}}return true;},IntPtr.Zero);
   return result;
  }
 }

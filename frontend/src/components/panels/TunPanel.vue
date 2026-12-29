@@ -63,7 +63,6 @@ const props = defineProps<{
         <label class="field"><span>{{ props.t('maxSession') }}</span><input v-model.number="props.config.tun.maxSession" type="number" /></label>
         <label class="field"><span>{{ props.t('connectTimeoutMs') }}</span><input v-model.number="props.config.tun.connectTimeout" type="number" /></label>
         <label class="field"><span>{{ props.t('corePort') }}</span><input v-model.number="props.config.core.localPort" type="number" /></label>
-        <label class="field"><span>{{ props.t('sudokuBinary') }}</span><input v-model="props.config.core.sudokuBinary" /></label>
         <label class="field"><span>{{ props.t('hevBinary') }}</span><input v-model="props.config.core.hevBinary" /></label>
         <label class="field"><span>{{ props.t('workDir') }}</span><input v-model="props.config.core.workingDir" /></label>
       </div>

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"time"
 )
@@ -22,7 +21,7 @@ func (b *Backend) switchCoreKeepingTun(previous NodeConfig) (bool, error) {
 	route := b.routeState
 	next := b.findNode(b.cfg.ActiveNodeID)
 	if route == nil || next == nil || !b.tunRunningLocked() || b.dnsProxy != nil ||
-		!((protocolOf(previous) == "sudoku" || protocolOf(previous) == "xray") && (protocolOf(*next) == "sudoku" || protocolOf(*next) == "xray")) {
+		!(protocolOf(previous) == "xray" && protocolOf(*next) == "xray") {
 		b.mu.Unlock()
 		return false, nil
 	}
@@ -107,15 +106,14 @@ func (b *Backend) switchCoreKeepingTun(previous NodeConfig) (bool, error) {
 }
 
 func (b *Backend) startSwitchedCore(ctx context.Context, plan proxyStartPlan, ifIndex int) error {
-	cache := filepath.Join(b.store.RuntimeDir(), "cache", "sudoku-rules")
-	env := baseCoreEnvironment(plan.coreLogLevel, plan.trafficStatsFile, cache)
+	var env []string
 	componentEnv, err := b.componentEnvironment(protocolOf(plan.node))
 	if err != nil {
 		return err
 	}
 	env = append(env, componentEnv...)
 	env = append(env, fmt.Sprintf("SUDOKU_OUTBOUND_IFINDEX=%d", ifIndex), fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))
-	if err := b.coreProc.Start(plan.sudokuBinary, engineArgs(plan.node, plan.sudokuConfigPath, plan.localPort), env, plan.workDir, b.onCoreLog); err != nil {
+	if err := b.coreProc.Start(plan.engineBinary, engineArgs(plan.node, plan.engineConfigPath, plan.localPort), env, plan.workDir, b.onCoreLog); err != nil {
 		return err
 	}
 	if err := b.preflightTunUpstream(ctx, plan.localPort, plan.routing, time.Now()); err != nil {

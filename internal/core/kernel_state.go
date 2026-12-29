@@ -2,13 +2,11 @@ package core
 
 import (
 	"context"
-	"debug/buildinfo"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	gprocess "github.com/shirou/gopsutil/v4/process"
@@ -16,7 +14,6 @@ import (
 )
 
 const (
-	bundledSudokuVersion      = "v0.5.2-1"
 	kernelLatencyProbeWindow  = 10 * time.Minute
 	kernelLatencyProbeTimeout = 12 * time.Second
 )
@@ -28,12 +25,13 @@ func (b *Backend) refreshKernelStateLocked(now time.Time) {
 }
 
 func (b *Backend) refreshKernelVersionLocked() {
-	path := strings.TrimSpace(b.cfg.Core.SudokuBinary)
-	if path == b.kernelVersionBin && strings.TrimSpace(b.state.Kernel.Version) != "" {
-		return
-	}
-	b.kernelVersionBin = path
-	b.state.Kernel.Version = resolveSudokuBinaryVersion(path, b.store)
+ node := b.findNode(b.cfg.ActiveNodeID)
+ if node == nil { b.state.Kernel.Version=""; b.kernelVersionBin=""; return }
+ id := protocolOf(*node)
+ if id == b.kernelVersionBin && b.state.Kernel.Version!="" { return }
+ b.kernelVersionBin=id
+ b.state.Kernel.Version=""
+ if m, err := b.updateManagerForLocked(id); err==nil { b.state.Kernel.Version=m.Status(id,false,false).Installed }
 }
 
 func (b *Backend) refreshKernelMemoryLocked() {
@@ -104,50 +102,7 @@ func (b *Backend) runKernelLatencyProbe(probeID uint64, localPort int) {
 	b.emitStateLocked()
 }
 
-func resolveSudokuBinaryVersion(path string, store *Store) string {
-	runtimeDir := ""
-	if store != nil {
-		runtimeDir = store.RuntimeDir()
-	}
-	if strings.TrimSpace(path) == "" {
-		return bundledSudokuVersion
-	}
-	if runtimeDir != "" && isWithinDir(path, runtimeDir) {
-		return bundledSudokuVersion
-	}
-	if version, ok := readGoBinaryVersion(path); ok {
-		return version
-	}
-	return "unknown"
-}
 
-func readGoBinaryVersion(path string) (string, bool) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "", false
-	}
-	info, err := buildinfo.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	if version := strings.TrimSpace(info.Main.Version); version != "" && version != "(devel)" {
-		return version, true
-	}
-	for _, dep := range info.Deps {
-		if dep == nil || dep.Path != "github.com/SUDOKU-ASCII/sudoku" {
-			continue
-		}
-		if version := strings.TrimSpace(dep.Version); version != "" && version != "(devel)" {
-			return version, true
-		}
-	}
-	for _, setting := range info.Settings {
-		if setting.Key == "vcs.tag" && strings.TrimSpace(setting.Value) != "" {
-			return strings.TrimSpace(setting.Value), true
-		}
-	}
-	return "", false
-}
 
 func measureGenerate204Latency(localPort int) (int64, int, error) {
 	if localPort <= 0 || localPort > 65535 {

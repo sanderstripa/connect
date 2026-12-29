@@ -128,7 +128,7 @@ func newBackendForStore(runtimeFS fs.FS, runtimeRoot, newStoreName string, brows
 		browserOnly:        browserOnly,
 		store:              store,
 		cfg:                cfg,
-		coreProc:           NewManagedProcess("sudoku"),
+		coreProc:           NewManagedProcess("core"),
 		tunProc:            NewManagedProcess("hev"),
 		tunAdmin:           newAdminDetachedProcess(),
 		revProc:            NewManagedProcess("reverse"),
@@ -154,7 +154,7 @@ func newBackendForStore(runtimeFS fs.FS, runtimeRoot, newStoreName string, brows
 		b.state.ActiveNodeName = node.Name
 	}
 	b.state.Kernel = KernelState{
-		Version:   resolveSudokuBinaryVersion(cfg.Core.SudokuBinary, store),
+		Version:   "",
 		LatencyMs: -1,
 	}
 	return b, nil
@@ -289,7 +289,6 @@ func migrateStoreIfNeeded(oldStoreName, newStoreName string) error {
 		return err
 	}
 
-	cfg.Core.SudokuBinary = ""
 	cfg.Core.HevBinary = ""
 	cfg.Core.WorkingDir = ""
 
@@ -474,13 +473,12 @@ func (b *Backend) StartProxy(req StartRequest) error {
 	nodeCopy := plan.node
 	withTun := plan.withTun
 	runtimeCfg := plan.runtimeConfig
-	sudokuCfgPath := plan.sudokuConfigPath
+	engineCfgPath := plan.engineConfigPath
 	hevCfgPath := plan.hevConfigPath
 	localPort := plan.localPort
 	workDir := plan.workDir
-	sudokuBin := plan.sudokuBinary
+	engineBin := plan.engineBinary
 	hevBin := plan.hevBinary
-	coreLogLevel := plan.coreLogLevel
 	trafficStatsFile := plan.trafficStatsFile
 	routingCfg := plan.routing
 	tunCfg := plan.tun
@@ -495,57 +493,23 @@ func (b *Backend) StartProxy(req StartRequest) error {
 		return err
 	}
 
-	ruleCacheDir := filepath.Join(b.store.RuntimeDir(), "cache", "sudoku-rules")
-	coreEnv := baseCoreEnvironment(coreLogLevel, trafficStatsFile, ruleCacheDir)
-	componentEnv, componentErr := b.componentEnvironment(protocolOf(nodeCopy))
-	if componentErr != nil {
-		b.opMu.Unlock()
-		return componentErr
-	}
-	coreEnv = append(coreEnv, componentEnv...)
-	if err := ensureDir(ruleCacheDir); err != nil {
-		b.addLog("warn", "rule", fmt.Sprintf("prepare sudoku rule cache directory failed: %v", err))
-	}
-	if err := writeCoreTrafficStatsFile(trafficStatsFile, coreTrafficFileSnapshot{}); err != nil {
-		b.addLog("warn", "traffic", fmt.Sprintf("prepare traffic stats file failed: %v", err))
-	}
-	if withTun {
-		switch runtime.GOOS {
-		case "linux":
-			if tunCfg.SocksMark > 0 {
-				coreEnv = append(coreEnv, fmt.Sprintf("SUDOKU_OUTBOUND_MARK=%d", tunCfg.SocksMark))
-			}
-			if srcIP, err := linuxDefaultOutboundIPv4(); err == nil && strings.TrimSpace(srcIP) != "" {
-				coreEnv = append(coreEnv, "SUDOKU_OUTBOUND_SRC_IP="+strings.TrimSpace(srcIP))
-			}
-		case "darwin":
-			// Best-effort: resolving the physical interface can transiently fail during Wi‑Fi transitions.
-			// Never abort start because of this; host routes + route repair keep the core reachable.
-			ifName, sourceIP, derr := darwinResolveOutboundBypass(4 * time.Second)
-			if derr != nil {
-				b.addLog("warn", "route", fmt.Sprintf("darwin: resolve outbound bypass interface failed; continuing without interface-bind: %v", derr))
-			} else if strings.TrimSpace(ifName) == "" {
-				b.addLog("warn", "route", "darwin: outbound bypass interface not found; continuing without interface-bind")
-			} else {
-				ifName = strings.TrimSpace(ifName)
-				coreEnv = append(coreEnv, "SUDOKU_OUTBOUND_IFACE="+ifName)
-				if sourceIP = strings.TrimSpace(sourceIP); sourceIP != "" {
-					coreEnv = append(coreEnv, "SUDOKU_OUTBOUND_SRC_IP="+sourceIP)
-				}
-			}
-		case "windows":
-			if ifIndex, werr := windowsDefaultInterfaceIndex(); werr == nil && ifIndex > 0 {
-				coreEnv = append(coreEnv, fmt.Sprintf("SUDOKU_OUTBOUND_IFINDEX=%d", ifIndex), fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))
-			}
-		}
-	}
+	coreEnv, componentErr := b.componentEnvironment(protocolOf(nodeCopy))
+    if componentErr != nil {
+        b.opMu.Unlock()
+        return componentErr
+    }
+    if withTun && runtime.GOOS == "windows" {
+        if ifIndex, werr := windowsDefaultInterfaceIndex(); werr == nil && ifIndex > 0 {
+            coreEnv = append(coreEnv, fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))
+        }
+    }
 
 	b.mu.Lock()
 	b.startChecking = true
 	b.mu.Unlock()
 	defer func() { b.mu.Lock(); b.startChecking = false; b.emitStateLocked(); b.mu.Unlock() }()
-	b.addLog("info", "app", fmt.Sprintf("starting %s core with config %s", protocolOf(nodeCopy), sudokuCfgPath))
-	if err := b.coreProc.Start(sudokuBin, engineArgs(nodeCopy, sudokuCfgPath, localPort), coreEnv, workDir, b.onCoreLog); err != nil {
+	b.addLog("info", "app", fmt.Sprintf("starting %s core with config %s", protocolOf(nodeCopy), engineCfgPath))
+	if err := b.coreProc.Start(engineBin, engineArgs(nodeCopy, engineCfgPath, localPort), coreEnv, workDir, b.onCoreLog); err != nil {
 		b.mu.Lock()
 		b.state.LastError = err.Error()
 		b.emitStateLocked()
@@ -1082,7 +1046,7 @@ func (b *Backend) preflightTunUpstream(ctx context.Context, localPort int, routi
 	if err := checkProxyURL(preflightCtx, probeURL, localPort, 8*time.Second); err != nil {
 		b.addLog("error", "health", err.Error())
 		if b.hasUpstreamHTTP403Since(attemptedAt) {
-			return errors.New("TUN preflight failed before changing system routes: upstream returned HTTP 403; check the node key and HTTPMask host/path, and ensure the server uses a compatible sudoku version")
+			return errors.New("TUN preflight failed before changing system routes: upstream returned HTTP 403; check the node configuration and server settings")
 		}
 		return fmt.Errorf("TUN не включён: проверка передачи данных не пройдена: %w", err)
 	}
@@ -1355,7 +1319,7 @@ func (b *Backend) BuildInfo() map[string]string {
 		"runtimeDir": b.store.RuntimeDir(),
 		"configPath": b.store.ConfigPath(),
 		"logDir":     b.store.LogDir(),
-		"sudoku":     b.cfg.Core.SudokuBinary,
+		"xray":       defaultBinaryPath(b.store.RuntimeDir(), "xray"),
 		"hev":        b.cfg.Core.HevBinary,
 	}
 }

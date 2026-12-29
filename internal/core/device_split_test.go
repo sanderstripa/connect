@@ -1,7 +1,8 @@
 package core
 
 import (
-	"reflect"
+	"os"
+ "strings"
 	"testing"
 )
 
@@ -18,22 +19,24 @@ func TestEmptySplitListKeepsModeWithoutDefaultRules(t *testing.T) {
 	if c.Routing.ProxyMode != "pac" || len(c.Routing.RuleURLs) != 0 {
 		t.Fatal("empty exception list must remain selected without external rules")
 	}
-	r, e := buildSudokuClientConfig(c, NodeConfig{ServerAddress: "example.com:443", Key: "test"}, "", false)
+	n, e := ParseEngineLink("vless://00000000-0000-4000-8000-000000000001@example.com:443?type=tcp&security=none")
+ if e != nil { t.Fatal(e) }
+ path, _, _, e := writeEngineRuntimeConfigs(&Store{runtimeDir:t.TempDir()},c,*n)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if !reflect.DeepEqual(r.RuleURLs, []string{"global"}) {
-		t.Fatal(r.RuleURLs)
-	}
+	raw, e := os.ReadFile(path)
+ if e != nil || strings.Contains(string(raw), "outboundTag") { t.Fatalf("unexpected routing: %s (%v)", raw,e) }
 }
 func TestSplitListUsesOnlyExplicitExceptions(t *testing.T) {
 	c := &AppConfig{Version: 7, Routing: RoutingSettings{ProxyMode: "pac", CustomRulesEnabled: true, CustomRules: "DOMAIN-SUFFIX,hh.ru,DIRECT"}}
 	normalizeConfigForOS(c, t.TempDir(), "windows")
-	r, e := buildSudokuClientConfig(c, NodeConfig{ServerAddress: "example.com:443", Key: "test"}, "http://127.0.0.1:12345/custom", false)
+	n, e := ParseEngineLink("vless://00000000-0000-4000-8000-000000000001@example.com:443?type=tcp&security=none")
+ if e != nil { t.Fatal(e) }
+ path, _, _, e := writeEngineRuntimeConfigs(&Store{runtimeDir:t.TempDir()},c,*n)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if !reflect.DeepEqual(r.RuleURLs, []string{"http://127.0.0.1:12345/custom"}) {
-		t.Fatal(r.RuleURLs)
-	}
+	raw, e := os.ReadFile(path)
+ if e != nil || !strings.Contains(string(raw), "domain:hh.ru") { t.Fatalf("missing exception: %s (%v)",raw,e) }
 }

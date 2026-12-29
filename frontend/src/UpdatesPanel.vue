@@ -18,8 +18,8 @@ const {error:problem,show:showProblem,dismiss:dismissProblem,track}=useTransient
 const props=defineProps<{language:string;running:boolean}>();
 const emit=defineEmits<{back:[]}>();
 const text=(ru:string,en:string)=>props.language==='en'?en:ru;
-const ids=['app','xray','geo','sudoku','amneziawg'];
-const name=(id:string)=>({app:text('Приложение','Application'),xray:'Xray',geo:'GeoIP / GeoSite',sudoku:'Sudoku',amneziawg:'AmneziaWG'}[id]||id);
+const ids=['app','xray','geo','amneziawg'];
+const name=(id:string)=>({app:text('Приложение','Application'),xray:'Xray',geo:'GeoIP / GeoSite',amneziawg:'AmneziaWG'}[id]||id);
 const call=(method:string,...args:unknown[])=>Call.ByName('main.App.'+method,...args);
 const notice=ref('');
 const installed=(id:string)=>items.value[id]?.installed||'';

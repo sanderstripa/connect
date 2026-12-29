@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,15 +19,16 @@ import (
 	"golang.org/x/net/proxy"
 )
 
-func probeNodeLatency(node NodeConfig, appCfg AppConfig) LatencyResult {
+func probeNodeLatency(node NodeConfig, appCfg AppConfig, runtimeDir string) LatencyResult {
 	result := LatencyResult{
 		NodeID:        node.ID,
 		NodeName:      node.Name,
 		LatencyMs:     -1,
 		CheckedAtUnix: time.Now().UnixMilli(),
 	}
-	if strings.TrimSpace(appCfg.Core.SudokuBinary) == "" {
-		result.Error = "sudoku binary is empty"
+	binary := defaultBinaryPath(runtimeDir,engineName(node))
+	if fileMissing(binary) {
+		result.Error = "core binary is missing"
 		return result
 	}
 
@@ -40,7 +40,7 @@ func probeNodeLatency(node NodeConfig, appCfg AppConfig) LatencyResult {
 	localPort := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 
-	tempDir, err := os.MkdirTemp("", "sudoku-node-probe-*")
+	tempDir, err := os.MkdirTemp("", "connect-node-probe-*")
 	if err != nil {
 		result.Error = err.Error()
 		return result
@@ -51,24 +51,16 @@ func probeNodeLatency(node NodeConfig, appCfg AppConfig) LatencyResult {
 	appCfg.Core.LocalPort = localPort
 	appCfg.Routing.ProxyMode = "global"
 	appCfg.ReverseClient = ReverseClientSettings{Routes: []ReverseRoute{}}
-	clientCfg, err := buildSudokuClientConfig(&appCfg, node, "", true)
-	if err != nil {
-		result.Error = err.Error()
-		return result
-	}
-	configPath := filepath.Join(tempDir, "client.config.json")
-	if err := writeJSONFile(configPath, clientCfg); err != nil {
-		result.Error = err.Error()
-		return result
-	}
+	configPath, _, _, err := writeEngineRuntimeConfigs(&Store{runtimeDir:tempDir}, &appCfg, node)
+    if err != nil { result.Error=err.Error(); return result }
 
 	var logMu sync.Mutex
 	var lastLines []string
-	proc := NewManagedProcess("sudoku-probe")
+	proc := NewManagedProcess("connect-probe")
 	if err := proc.Start(
-		appCfg.Core.SudokuBinary,
-		[]string{"-c", configPath},
-		[]string{"SUDOKU_LOG_LEVEL=error"},
+		binary,
+		engineArgs(node,configPath,localPort),
+		nil,
 		tempDir,
 		func(line string) {
 			line = strings.TrimSpace(line)

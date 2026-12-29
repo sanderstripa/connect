@@ -49,14 +49,13 @@ func TestSwitchKeepsTunAndRollsBackFailedCore(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "switch traffic OK") }))
 	defer target.Close()
 	b.preflightTarget = target.Listener.Addr().String()
-	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	uuid := "00000000-0000-4000-8000-000000000001"
 	xp, sp, local := unusedSwitchPort(t), unusedSwitchPort(t), unusedSwitchPort(t)
 	scratch := t.TempDir()
 	startServer := func(name string, cfg any) *ManagedProcess {
 		t.Helper()
 		p := NewManagedProcess(name)
-		file := filepath.Join(scratch, name+".json")
+		file := filepath.Join(scratch, name+"-"+fmtPort(unusedSwitchPort(t))+".json")
 		raw, _ := json.Marshal(cfg)
 		os.WriteFile(file, raw, 0600)
 		args := []string{"-c", file}
@@ -70,17 +69,20 @@ func TestSwitchKeepsTunAndRollsBackFailedCore(t *testing.T) {
 		return p
 	}
 	startServer("xray", map[string]any{"inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": xp, "protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}, "streamSettings": map[string]any{"network": "xhttp", "security": "none", "xhttpSettings": map[string]any{"path": "/switch"}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"finalRules": loopbackFreedomRules}}}})
-	startServer("sudoku", map[string]any{"mode": "server", "transport": "tcp", "local_port": sp, "key": key, "aead": "chacha20-poly1305", "padding_min": 5, "padding_max": 15, "ascii": "prefer_entropy", "enable_pure_downlink": true, "multiplex": "off", "httpmask": map[string]any{"disable": true, "mode": "legacy"}})
+	startServer("xray", map[string]any{"inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": sp, "protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}, "streamSettings": map[string]any{"network": "xhttp", "security": "none", "xhttpSettings": map[string]any{"path": "/switch"}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"finalRules": loopbackFreedomRules}}}})
 	xn, e := ParseEngineLink("vless://" + uuid + "@127.0.0.1:" + fmtPort(xp) + "?type=xhttp&security=none&path=%2Fswitch")
 	if e != nil {
 		t.Fatal(e)
 	}
 	xn.ID = "x"
 	xn.LocalPort = local
-	sn := NodeConfig{ID: "s", Protocol: "sudoku", ServerAddress: net.JoinHostPort("127.0.0.1", fmtPort(sp)), Key: key, PaddingMin: 5, PaddingMax: 15, EnablePureDownlink: true, LocalPort: local, Enabled: true, HTTPMask: HTTPMaskSettings{Disable: true}}
+	sn, e := ParseEngineLink("vless://"+uuid+"@127.0.0.1:"+fmtPort(sp)+"?type=xhttp&security=none&path=%2Fswitch")
+    if e != nil { t.Fatal(e) }
+    sn.ID = "s"
+    sn.LocalPort = local
 	// Let production normalization fill all protocol defaults.
-	normalizeNode(&sn, local)
-	b.cfg.Nodes = []NodeConfig{*xn, sn}
+	normalizeNode(sn, local)
+	b.cfg.Nodes = []NodeConfig{*xn, *sn}
 	b.cfg.ActiveNodeID = "x"
 	b.cfg.Core.LocalPort = local
 	plan, e := b.prepareProxyStartLocked(StartRequest{WithTun: true})

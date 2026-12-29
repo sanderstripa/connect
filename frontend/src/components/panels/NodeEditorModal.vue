@@ -54,7 +54,7 @@ const downlinkStyle = computed<ASCIIStyleToken>({
           <h4>{{ props.t('shortlinkQuickImport') }}</h4>
           <div class="form-grid compact-grid">
             <label class="field"><span>{{ props.t('nodeName') }}</span><input :value="props.shortlinkName" :placeholder="props.t('nodeNamePreferredPlaceholder')" @input="emit('update:shortlinkName', ($event.target as HTMLInputElement).value)" /></label>
-            <label class="field"><span>{{ props.t('shortlink') }}</span><input :value="props.shortlinkInput" placeholder="sudoku://..." @input="emit('update:shortlinkInput', ($event.target as HTMLInputElement).value)" /></label>
+            <label class="field"><span>{{ props.t('shortlink') }}</span><input :value="props.shortlinkInput" placeholder="vless://..." @input="emit('update:shortlinkInput', ($event.target as HTMLInputElement).value)" /></label>
           </div>
           <div class="row">
             <button class="btn ghost" @click="emit('parse-shortlink')">{{ props.t('parseShortlink') }}</button>

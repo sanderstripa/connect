@@ -1,5 +1,5 @@
 param(
-  [ValidateSet("all", "sudoku", "hev")]
+  [ValidateSet("all", "hev")]
   [string]$What = "all"
 )
 
@@ -165,81 +165,6 @@ if ($What -eq "all" -or $What -eq "hev") {
 }
 
 #
-# 2) Fetch + patch + build sudoku core
-#
-if ($What -eq "all" -or $What -eq "sudoku") {
-  $sudokuRepo = $env:SUDOKU_REPO
-  if (-not $sudokuRepo) { $sudokuRepo = "https://github.com/SUDOKU-ASCII/sudoku.git" }
-  $sudokuRef = $env:SUDOKU_REF
-  if (-not $sudokuRef) { $sudokuRef = "v0.5.2-1" }
-
-  $tmp = New-TempDir "sudoku-build-"
-  $sudokuDir = Join-Path $tmp "sudoku"
-  try {
-    $git = Get-Command git -ErrorAction SilentlyContinue
-    $cloned = $false
-    if ($git) {
-      $isCommitRef = $sudokuRef -match '^[0-9a-fA-F]{7,40}$'
-      try {
-        if ($isCommitRef) {
-          throw "exact commit ref requires detached checkout"
-        }
-        Invoke-Native $git.Source @("clone", "--depth", "1", "--branch", $sudokuRef, $sudokuRepo, $sudokuDir)
-        $cloned = $true
-      } catch {
-        $cloned = $false
-        Remove-BuildDirectory -Path $sudokuDir -ErrorAction SilentlyContinue
-        try {
-          Invoke-Native $git.Source @("clone", "--depth", "1", $sudokuRepo, $sudokuDir)
-          Push-Location $sudokuDir
-          try {
-            & $git.Source checkout --detach $sudokuRef *> $null
-            if ($LASTEXITCODE -ne 0) {
-              & $git.Source fetch --depth "1" origin $sudokuRef *> $null
-              if ($LASTEXITCODE -ne 0) { throw "fetch ref failed: $sudokuRef" }
-              & $git.Source checkout --detach FETCH_HEAD *> $null
-              if ($LASTEXITCODE -ne 0) { throw "checkout FETCH_HEAD failed for: $sudokuRef" }
-            }
-          } finally {
-            Pop-Location
-          }
-          $cloned = $true
-        } catch {
-          $cloned = $false
-          Remove-BuildDirectory -Path $sudokuDir -ErrorAction SilentlyContinue
-        }
-      }
-    }
-
-    if (-not $cloned) {
-      $tar = Get-Command tar -ErrorAction SilentlyContinue
-      if (-not $tar) { throw "git clone failed and 'tar' not found for tarball fallback" }
-      Ensure-Dir $sudokuDir
-      $tarUrl = "https://codeload.github.com/SUDOKU-ASCII/sudoku/tar.gz/${sudokuRef}"
-      $tgzPath = Join-Path $tmp "sudoku.tar.gz"
-      Invoke-WebRequest -Uri $tarUrl -OutFile $tgzPath | Out-Null
-      Invoke-Native $tar.Source @("-xzf", $tgzPath, "-C", $sudokuDir, "--strip-components=1")
-    }
-
-    # Keep upstream HTTP/UDP fixes and apply only the desktop adapters.
-    Invoke-Native "python" @((Join-Path $root "scripts/patch-sudoku.py"), $sudokuDir)
-
-    $out = Join-Path $outDir ("sudoku" + $(if ($goos -eq "windows") { ".exe" } else { "" }))
-    Push-Location $sudokuDir
-    try {
-      $env:CGO_ENABLED = "0"
-      $env:GOOS = $goos
-      $env:GOARCH = $goarch
-      if ($goos -eq (& go env GOHOSTOS)) {
-        Invoke-Native "go" @("test", "-mod=mod", "-tags", "sudoku_patch", "./...")
-      }
-      Invoke-Native "go" @("build", "-mod=mod", "-tags", "sudoku_patch", "-trimpath", "-ldflags", "-s -w", "-o", $out, "./cmd/sudoku-tunnel")
-    } finally {
-      Pop-Location
-    }
-  } finally {
-    Remove-BuildDirectory -Path $tmp -ErrorAction SilentlyContinue
-  }
-}
-
+# Exclude obsolete core from local build output.
+Remove-Item -LiteralPath (Join-Path $outDir "sudoku.exe"),(Join-Path $outDir "sudoku") -Force -ErrorAction SilentlyContinue
 Write-Host "[ok] core binaries ready at $outDir"

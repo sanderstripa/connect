@@ -20,7 +20,7 @@ func TestManagedComponentIsUsedAndSurvivesBundledRefresh(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("APPDATA", root)
 	runtime := fstest.MapFS{}
-	for _, name := range []string{"sudoku.exe", "xray.exe", "hev-socks5-tunnel.exe", "wintun.dll", "msys-2.0.dll"} {
+	for _, name := range []string{"xray.exe", "hev-socks5-tunnel.exe", "wintun.dll", "msys-2.0.dll"} {
 		runtime["runtime/bin/windows-amd64/"+name] = &fstest.MapFile{Data: []byte("bundled " + name)}
 	}
 	b, e := NewBrowserBackend(runtime, "runtime/bin")
@@ -50,7 +50,7 @@ func TestManagedComponentIsUsedAndSurvivesBundledRefresh(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if plan.sudokuBinary != file {
+		if plan.engineBinary != file {
 			t.Fatal("managed component was replaced by bundled binary")
 		}
 	}

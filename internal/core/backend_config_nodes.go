@@ -117,7 +117,7 @@ func configChangeRequiresRestart(prev AppConfig, next AppConfig) bool {
 
 func (b *Backend) UpsertNode(node NodeConfig) (NodeConfig, error) {
 	switch protocolOf(node) {
-	case "sudoku", "xray", "amneziawg":
+	case "xray", "amneziawg":
 	default:
 		return NodeConfig{}, fmt.Errorf("unsupported protocol: %s", protocolOf(node))
 	}
@@ -225,7 +225,7 @@ func (b *Backend) ExportShortLink(nodeID string) (string, error) {
 	if node == nil {
 		return "", fmt.Errorf("node not found")
 	}
-	return BuildShortLink(*node)
+	return "", fmt.Errorf("export unavailable for this protocol")
 }
 
 func (b *Backend) findNode(id string) *NodeConfig {

@@ -18,17 +18,14 @@ func (b *Backend) ensureCoreBinariesLocked() error {
 	if b.cfg == nil || b.store == nil {
 		return errors.New("backend not initialized")
 	}
-	if strings.TrimSpace(b.cfg.Core.SudokuBinary) == "" {
-		b.cfg.Core.SudokuBinary = defaultBinaryPath(b.store.RuntimeDir(), "sudoku")
-	}
 	if strings.TrimSpace(b.cfg.Core.HevBinary) == "" {
 		b.cfg.Core.HevBinary = defaultBinaryPath(b.store.RuntimeDir(), "hev-socks5-tunnel")
 	}
 
-	sudokuBin := b.cfg.Core.SudokuBinary
+	xrayBin := defaultBinaryPath(b.store.RuntimeDir(), "xray")
 	hevBin := b.cfg.Core.HevBinary
 
-	sudokuMissing := fileMissing(sudokuBin)
+	xrayMissing := fileMissing(xrayBin)
 	hevMissing := fileMissing(hevBin)
 
 	hevDepMissing := missingHevRuntimeDeps(hevBin)
@@ -44,15 +41,15 @@ func (b *Backend) ensureCoreBinariesLocked() error {
 
 	// If binaries live under the app runtime dir, keep them updated from bundled runtime.
 	// This is important in dev builds and when users upgrade without deleting their runtime dir.
-	if sudokuMissing || isWithinDir(sudokuBin, b.store.RuntimeDir()) {
-		installDir(filepath.Dir(sudokuBin))
+	if xrayMissing || isWithinDir(xrayBin, b.store.RuntimeDir()) {
+		installDir(filepath.Dir(xrayBin))
 	}
 	if hevMissing || len(hevDepMissing) > 0 || isWithinDir(hevBin, b.store.RuntimeDir()) {
 		installDir(filepath.Dir(hevBin))
 	}
 
-	if fileMissing(sudokuBin) {
-		return fmt.Errorf("sudoku binary not found: %s", sudokuBin)
+	if fileMissing(xrayBin) {
+		return fmt.Errorf("xray binary not found: %s", xrayBin)
 	}
 	if fileMissing(hevBin) {
 		return fmt.Errorf("hev binary not found: %s", hevBin)
@@ -112,6 +109,7 @@ func (b *Backend) installBundledRuntimeDir(destDir string) error {
 			continue
 		}
 		name := ent.Name()
+        if strings.EqualFold(name,"sudoku.exe") || name=="sudoku" { continue }
 		if hostExe != "" && strings.EqualFold(name, hostExe) {
 			continue
 		}
@@ -159,6 +157,7 @@ func (b *Backend) installBundledRuntimeFromEmbeddedFS(destDir string) error {
 			continue
 		}
 		name := ent.Name()
+        if strings.EqualFold(name,"sudoku.exe") || name=="sudoku" { continue }
 		srcPath := path.Join(srcDir, name)
 		content, err := fs.ReadFile(b.bundledRuntimeFS, srcPath)
 		if err != nil {
@@ -243,7 +242,7 @@ func bundledFileMode(name string) os.FileMode {
 		return 0o644
 	}
 	lower := strings.ToLower(name)
-	if lower == "sudoku" || lower == "hev-socks5-tunnel" || strings.HasSuffix(lower, ".exe") {
+	if lower == "xray" || lower == "hev-socks5-tunnel" || strings.HasSuffix(lower, ".exe") {
 		return 0o755
 	}
 	return 0o644
@@ -311,7 +310,7 @@ func findBundledRuntimePlatformDir() (string, error) {
 
 func hasBundledRuntimeFiles(dir string) bool {
 	required := []string{
-		runtimeBinaryName("sudoku"),
+		runtimeBinaryName("xray"),
 		runtimeBinaryName("hev-socks5-tunnel"),
 	}
 	for _, name := range required {

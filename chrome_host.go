@@ -88,7 +88,7 @@ func browserSnapshot(b *core.Backend) chromeResponse {
 	for _, n := range cfg.Nodes {
 		p := n.Protocol
 		if p == "" {
-			p = "sudoku"
+			p = "unsupported"
 		}
 		nodes = append(nodes, chromeNode{n.ID, n.Name, p, n.ServerAddress})
 	}

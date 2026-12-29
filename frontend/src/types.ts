@@ -71,7 +71,6 @@ export interface TunSettings {
 }
 
 export interface CoreSettings {
-  sudokuBinary: string
   hevBinary: string
   workingDir: string
   localPort: number

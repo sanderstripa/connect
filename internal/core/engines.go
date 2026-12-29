@@ -16,7 +16,7 @@ import (
 
 func protocolOf(n NodeConfig) string {
 	if n.Protocol == "" {
-		return "sudoku"
+		return "unsupported"
 	}
 	return n.Protocol
 }
@@ -201,6 +201,7 @@ func parseXrayURL(u *url.URL) (*NodeConfig, error) {
 }
 
 func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (string, string, int, error) {
+ if protocolOf(node)!="xray" && protocolOf(node)!="amneziawg" { return "", "", 0, fmt.Errorf("unsupported protocol") }
 	port := node.LocalPort
 	if port <= 0 {
 		port = cfg.Core.LocalPort

@@ -85,7 +85,7 @@ const message = ref(""),
 const active = computed(() =>
   config.value?.nodes.find((n) => n.id === config.value?.activeNodeId),
 );
-const selectedProtocol = computed(() => active.value?.protocol || "sudoku");
+const selectedProtocol = computed(() => active.value?.protocol || "unsupported");
 const language = computed(() => config.value?.ui.language === 'en' ? 'en' : 'ru');
 const english: Record<string,string> = {
   "Свернуть": "Minimize",
@@ -140,8 +140,8 @@ const english: Record<string,string> = {
   "Название": "Name",
   "· необязательно": "· optional",
   "Мой сервер": "My server",
-  "sudoku://, vless://, vmess://, trojan://, .conf AmneziaWG": "sudoku://, vless://, vmess://, trojan:// or AmneziaWG .conf",
-  "Sudoku и подписки Sudoku UI · Xray с xhttp · AmneziaWG .conf": "Sudoku links and subscriptions · Xray with xhttp · AmneziaWG .conf",
+  "vless://, vmess://, trojan://, .conf AmneziaWG": "vless://, vmess://, trojan:// or AmneziaWG .conf",
+  "Xray с xhttp · AmneziaWG .conf": "Xray with xhttp · AmneziaWG .conf",
   "Добавление…": "Adding…",
   "Сервер добавлен": "Server added",
   "Подписка обновлена": "Subscription updated",
@@ -538,7 +538,7 @@ onBeforeUnmount(() => {
         <button v-else class="server-card" @click="importing = true">
           <Plus :size="22" /><span class="server-details"
             ><strong> {{ tr("Добавить соединение") }} </strong
-            ><small>Sudoku · Xray · AmneziaWG</small></span
+            ><small>Xray · AmneziaWG</small></span
           ><ChevronRight :size="17" />
         </button>
         <div class="traffic">
@@ -670,7 +670,7 @@ onBeforeUnmount(() => {
                     :size="17" /></span
                 ><span
                   ><strong>{{ n.name }}</strong
-                  ><small>{{ (n.protocol || "sudoku").toUpperCase() }} · {{ n.serverAddress }}</small></span
+                  ><small>{{ (n.protocol || "unsupported").toUpperCase() }} · {{ n.serverAddress }}</small></span
                 ></button
               ><button
                 v-if="n.sourceUrl"
@@ -779,7 +779,7 @@ onBeforeUnmount(() => {
             id="link"
             v-model="link"
             autofocus
-            :placeholder="tr('sudoku://, vless://, vmess://, trojan://, .conf AmneziaWG')"
+            :placeholder="tr('vless://, vmess://, trojan://, .conf AmneziaWG')"
             rows="4"
             required
             :disabled="busy"
@@ -793,7 +793,7 @@ onBeforeUnmount(() => {
             maxlength="80"
             :disabled="busy"
           />
-          <p class="hint"> {{ tr("Sudoku и подписки Sudoku UI · Xray с xhttp · AmneziaWG .conf") }} </p>
+          <p class="hint"> {{ tr("Xray с xhttp · AmneziaWG .conf") }} </p>
           <div v-if="error" class="notice error" role="alert"><span class="notice-symbol" aria-hidden="true">!</span><span>{{ error }}</span></div>
           <button class="primary" :disabled="busy || !link.trim()">
             {{ busy ? tr("Добавление…") : tr("Добавить соединение") }}
