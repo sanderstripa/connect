@@ -57,7 +57,7 @@ func TestLiveXraySessions(t *testing.T) {
 	serverPort := liveSessionPort(t)
 	const uuid = "00000000-0000-4000-8000-000000000001"
 	server := filepath.Join(dir, "server.json")
-	raw := fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"clients":[{"id":"%s"}],"decryption":"none"}}],"outbounds":[{"protocol":"freedom"}]}`, serverPort, uuid)
+	raw := fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"clients":[{"id":"%s"}],"decryption":"none"}}],"outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.1/32"]}]}}]}`, serverPort, uuid)
 	if err := os.WriteFile(server, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}

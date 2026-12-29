@@ -1,16 +1,18 @@
 diff --git a/app/dispatcher/connect_sessions.go b/app/dispatcher/connect_sessions.go
 new file mode 100644
-index 0000000..d9e17b0
+index 0000000..3fdd42f
 --- /dev/null
 +++ b/app/dispatcher/connect_sessions.go
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,203 @@
 +package dispatcher
 +
 +import (
 +	"context"
++	"crypto/rand"
 +	"crypto/subtle"
 +	"encoding/json"
 +	"fmt"
++	"maps"
 +	"net/http"
 +	"os"
 +	"strconv"
@@ -38,14 +40,18 @@ index 0000000..d9e17b0
 +	Metadata map[string]string `json:"metadata"`
 +	Upload   atomic.Uint64     `json:"-"`
 +	Download atomic.Uint64     `json:"-"`
++	resolved atomic.Pointer[string]
 +	close    func()
 +}
 +
 +type connectSessionSnapshot struct {
 +	*connectSession
-+	Upload   uint64 `json:"upload"`
-+	Download uint64 `json:"download"`
++	Upload   uint64            `json:"upload"`
++	Download uint64            `json:"download"`
++	Metadata map[string]string `json:"metadata"`
 +}
++
++var connectSessionRun = rand.Text()
 +
 +var connectSessionAddress = os.Getenv("CONNECT_XRAY_SESSION_ADDRESS")
 +
@@ -67,7 +73,12 @@ index 0000000..d9e17b0
 +		connectSessions.Lock()
 +		rows := make([]connectSessionSnapshot, 0, len(connectSessions.rows))
 +		for _, row := range connectSessions.rows {
-+			rows = append(rows, connectSessionSnapshot{row, row.Upload.Load(), row.Download.Load()})
++			metadata := row.Metadata
++			if ip := row.resolved.Load(); ip != nil {
++				metadata = maps.Clone(metadata)
++				metadata["destinationIP"] = *ip
++			}
++			rows = append(rows, connectSessionSnapshot{row, row.Upload.Load(), row.Download.Load(), metadata})
 +		}
 +		connectSessions.Unlock()
 +		w.Header().Set("Content-Type", "application/json")
@@ -128,6 +139,10 @@ index 0000000..d9e17b0
 +	} else {
 +		meta["destinationIP"] = target.Address.String()
 +	}
++	// Splicing bypasses the routed link counters.
++	sessionInbound := *inbound
++	sessionInbound.CanSpliceCopy = 3
++	ctx = session.ContextWithInbound(ctx, &sessionInbound)
 +	ctx, cancel := context.WithCancel(ctx)
 +	reader := link.Reader
 +	writer := link.Writer
@@ -147,9 +162,10 @@ index 0000000..d9e17b0
 +	link.Writer = &connectSessionWriter{Writer: writer, count: &row.Download}
 +	connectSessions.Lock()
 +	connectSessions.next++
-+	row.ID = strconv.FormatUint(connectSessions.next, 10)
++	row.ID = connectSessionRun + "-" + strconv.FormatUint(connectSessions.next, 10)
 +	connectSessions.rows[row.ID] = row
 +	connectSessions.Unlock()
++	ctx = session.ContextWithDestinationObserver(ctx, func(ip string) { row.resolved.Store(&ip) })
 +	return ctx, finish
 +}
 +
@@ -214,6 +230,63 @@ index cae9735..5c97e54 100644
 +	defer finish()
  	handler.Dispatch(ctx, link)
  }
+diff --git a/common/session/connect_destination.go b/common/session/connect_destination.go
+new file mode 100644
+index 0000000..0c156d4
+--- /dev/null
++++ b/common/session/connect_destination.go
+@@ -0,0 +1,21 @@
++package session
++
++import (
++	"context"
++
++	"github.com/xtls/xray-core/common/net"
++)
++
++type connectDestinationKey struct{}
++
++func ContextWithDestinationObserver(ctx context.Context, observe func(string)) context.Context {
++	return context.WithValue(ctx, connectDestinationKey{}, observe)
++}
++
++func ObserveDestination(ctx context.Context, remote net.Addr) {
++	if observe, ok := ctx.Value(connectDestinationKey{}).(func(string)); ok {
++		if addr, ok := remote.(*net.TCPAddr); ok && addr.IP != nil {
++			observe(addr.IP.String())
++		}
++	}
++}
+diff --git a/common/xudp/xudp.go b/common/xudp/xudp.go
+index 30841b1..789394d 100644
+--- a/common/xudp/xudp.go
++++ b/common/xudp/xudp.go
+@@ -63,6 +63,11 @@ func init() {
+ }
+ 
+ func GetGlobalID(ctx context.Context) (globalID [8]byte) {
++	// Connect routes each SOCKS UDP destination independently. Do not retain
++	// a shared remote XUDP association after an individual ray is closed.
++	if inbound := session.InboundFromContext(ctx); inbound != nil && inbound.Tag == "connect-socks" {
++		return
++	}
+ 	if cone := ctx.Value("cone"); cone == nil || !cone.(bool) { // cone is nil only in some unit tests
+ 		return
+ 	}
+diff --git a/proxy/freedom/freedom.go b/proxy/freedom/freedom.go
+index 6215647..cf18491 100644
+--- a/proxy/freedom/freedom.go
++++ b/proxy/freedom/freedom.go
+@@ -397,6 +397,9 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 		}
+ 	}
+ 	defer conn.Close()
++	if destination.Network == net.Network_TCP {
++		session.ObserveDestination(ctx, conn.RemoteAddr())
++	}
+ 	errors.LogInfo(ctx, "connection opened to ", destination, ", local endpoint ", conn.LocalAddr(), ", remote endpoint ", conn.RemoteAddr())
+ 
+ 	var newCtx context.Context
 diff --git a/proxy/socks/server.go b/proxy/socks/server.go
 index d68e5c4..6e30c59 100644
 --- a/proxy/socks/server.go

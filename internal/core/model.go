@@ -237,17 +237,17 @@ type StartRequest struct {
 
 type UsageHour struct {
 	At time.Time `json:"at"`
-	Tx uint64    `json:"tx"`
-	Rx uint64    `json:"rx"`
+	Tx uint64 `json:"tx"`
+	Rx uint64 `json:"rx"`
 }
 
 type UsageDay struct {
-	Hours    []UsageHour `json:"hours,omitempty"`
-	Date     string      `json:"date"`
-	Tx       uint64      `json:"tx"`
-	Rx       uint64      `json:"rx"`
-	DirectTx uint64      `json:"directTx"`
-	DirectRx uint64      `json:"directRx"`
-	ProxyTx  uint64      `json:"proxyTx"`
-	ProxyRx  uint64      `json:"proxyRx"`
+	Hours []UsageHour `json:"hours,omitempty"`
+	Date     string `json:"date"`
+	Tx       uint64 `json:"tx"`
+	Rx       uint64 `json:"rx"`
+	DirectTx uint64 `json:"directTx"`
+	DirectRx uint64 `json:"directRx"`
+	ProxyTx  uint64 `json:"proxyTx"`
+	ProxyRx  uint64 `json:"proxyRx"`
 }

@@ -9,6 +9,8 @@ function Build-ConnectEngine($name, $repository, $commit, $entrypoint) {
   git -C $source init -q
   if ($LASTEXITCODE) { throw "Cannot initialize $name source" }
  }
+ git -C $source config core.autocrlf false
+ if ($LASTEXITCODE) { throw "Cannot configure $name source line endings" }
  git -C $source fetch --depth 1 $repository $commit
  if ($LASTEXITCODE) { throw "Cannot fetch $name source" }
  git -C $source checkout --force --detach $commit
