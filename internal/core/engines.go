@@ -200,6 +200,79 @@ func parseXrayURL(u *url.URL) (*NodeConfig, error) {
 	return &NodeConfig{Protocol: "xray", Name: name, ServerAddress: u.Host, Key: u.User.Username(), EngineConfig: string(raw), Enabled: true}, nil
 }
 
+// normalizeXrayOutbound converts the single-endpoint legacy schema used by saved
+// profiles to the flat schema supported by both bundled and current Xray cores.
+// Only the generated runtime config is changed; the saved profile is untouched.
+func normalizeXrayOutbound(outbound map[string]any) error {
+	protocol, _ := outbound["protocol"].(string)
+	var legacyKey string
+	switch protocol {
+	case "vless", "vmess":
+		legacyKey = "vnext"
+	case "trojan":
+		legacyKey = "servers"
+	default:
+		return nil
+	}
+	settings, ok := outbound["settings"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("Xray: invalid %s settings", protocol)
+	}
+	legacy, exists := settings[legacyKey]
+	if !exists {
+		return nil
+	}
+	endpoints, ok := legacy.([]any)
+	if !ok || len(endpoints) != 1 {
+		return fmt.Errorf("Xray: %s requires exactly one endpoint", protocol)
+	}
+	endpoint, ok := endpoints[0].(map[string]any)
+	if !ok {
+		return fmt.Errorf("Xray: invalid %s endpoint", protocol)
+	}
+	flat := make(map[string]any, len(settings)+len(endpoint))
+	for key, value := range settings {
+		if key != legacyKey {
+			flat[key] = value
+		}
+	}
+	// Reject ambiguous mixtures rather than silently overriding credentials.
+	merge := func(fields map[string]any, skip string) error {
+		for key, value := range fields {
+			if key == skip {
+				continue
+			}
+			if _, exists := flat[key]; exists {
+				return fmt.Errorf("Xray: duplicate %s setting %s", protocol, key)
+			}
+			flat[key] = value
+		}
+		return nil
+	}
+	if protocol == "trojan" {
+		if err := merge(endpoint, ""); err != nil {
+			return err
+		}
+	} else {
+		users, ok := endpoint["users"].([]any)
+		if !ok || len(users) != 1 {
+			return fmt.Errorf("Xray: %s requires exactly one user", protocol)
+		}
+		user, ok := users[0].(map[string]any)
+		if !ok {
+			return fmt.Errorf("Xray: invalid %s user", protocol)
+		}
+		if err := merge(endpoint, "users"); err != nil {
+			return err
+		}
+		if err := merge(user, ""); err != nil {
+			return err
+		}
+	}
+	outbound["settings"] = flat
+	return nil
+}
+
 func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (string, string, int, error) {
  if protocolOf(node)!="xray" && protocolOf(node)!="amneziawg" { return "", "", 0, fmt.Errorf("unsupported protocol") }
 	port := node.LocalPort
@@ -215,6 +288,13 @@ func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (s
 		return "", "", 0, fmt.Errorf("конфигурация ядра повреждена")
 	}
 	if protocolOf(node) == "xray" {
+		outbound, ok := engine.(map[string]any)
+		if !ok {
+			return "", "", 0, fmt.Errorf("Xray: invalid outbound configuration")
+		}
+		if err := normalizeXrayOutbound(outbound); err != nil {
+			return "", "", 0, err
+		}
 		rules := []any{}
 		if cfg.Routing.ProxyMode == "direct" {
 			rules = append(rules, map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": "direct"})
