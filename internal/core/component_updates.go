@@ -92,7 +92,11 @@ func (b *Backend) GetUpdateStatus(id string, check, preview bool) (updates.Compo
 	}
 	status := m.Status(id, check && !bundledSessionEngine(id), preview)
 	if bundledSessionEngine(id) {
-		status = updates.Component{ID: id, Installed: m.Baselines[id].Version, Build: m.Baselines[id].Build, Releases: []updates.Release{}}
+		baseline := m.Baselines[id]
+		status = updates.Component{ID: id, Installed: baseline.Version, Build: baseline.Build, Releases: []updates.Release{}}
+		if baseline.Version != "" {
+			status.Releases = append(status.Releases, updates.Release{Version: baseline.Version})
+		}
 	}
 	if status.Installed == "" && status.Error == "" && runtimeErr != nil && (id == "xray" || id == "tsudoku") {
 		status.Error = runtimeErr.Error()
