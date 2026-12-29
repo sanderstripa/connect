@@ -46,10 +46,10 @@ func (b *Backend) updateManagerForLocked(only string) (*updates.Manager, error) 
 		if data, e := os.ReadFile(filepath.Join(filepath.Dir(file), "components.json")); e == nil {
 			_ = json.Unmarshal(data, &stamps)
 		}
-		version := ""
+		version, build := "", ""
 		if stamp, ok := stamps[name]; ok {
 			if sum, e := fileSHA256(file); e == nil && strings.EqualFold(sum, stamp.SHA256) {
-				version = stamp.Version
+				version, build = stamp.Version, stamp.Build
 			}
 		}
 		if version == "" {
@@ -59,7 +59,7 @@ func (b *Backend) updateManagerForLocked(only string) (*updates.Manager, error) 
 				version = "SHA256 " + sum[:12]
 			}
 		}
-		base[id] = updates.Baseline{Version: version, Build: stamps[name].Build, Files: map[string]string{name: file}}
+		base[id] = updates.Baseline{Version: version, Build: build, Files: map[string]string{name: file}}
 	}
 	if only == "" || only == "geo" {
 		if ip, e := fileSHA256(base["geo"].Files["geoip.dat"]); e == nil {
@@ -90,31 +90,30 @@ func (b *Backend) GetUpdateStatus(id string, check, preview bool) (updates.Compo
 	if err != nil {
 		return updates.Component{}, err
 	}
-	status := m.Status(id, check && !bundledSessionEngine(id), preview)
-	if bundledSessionEngine(id) {
+	var status updates.Component
+	if usesBundledTelemetry(m.Baselines[id]) {
 		baseline := m.Baselines[id]
-		status = updates.Component{ID: id, Installed: baseline.Version, Build: baseline.Build, Releases: []updates.Release{}}
-		if baseline.Version != "" {
-			status.Releases = append(status.Releases, updates.Release{Version: baseline.Version})
-		}
+		status = updates.Component{ID: id, Installed: baseline.Version, Build: baseline.Build, Releases: []updates.Release{{Version: baseline.Version}}}
+	} else {
+		status = m.Status(id, check, preview)
 	}
 	if status.Installed == "" && status.Error == "" && runtimeErr != nil && (id == "xray" || id == "tsudoku") {
 		status.Error = runtimeErr.Error()
 	}
 	return status, nil
 }
-func bundledSessionEngine(id string) bool { return id == "xray" || id == "tsudoku" }
+func usesBundledTelemetry(baseline updates.Baseline) bool { return baseline.Build == "Connect" }
 
 func (b *Backend) UpdateComponent(id, version string) (updates.Result, error) {
-	if bundledSessionEngine(id) {
-		return updates.Result{}, fmt.Errorf("Update this engine with Connect VPN to retain active connection telemetry")
-	}
 	b.mu.Lock()
 	m, e := b.updateManagerLocked()
 	running := b.state.Running
 	b.mu.Unlock()
 	if e != nil {
 		return updates.Result{}, e
+	}
+	if usesBundledTelemetry(m.Baselines[id]) {
+		return updates.Result{}, fmt.Errorf("Update this engine with Connect VPN to retain active connection telemetry")
 	}
 	if id == "app" && running {
 		return updates.Result{}, fmt.Errorf("Disconnect VPN before updating the application")
@@ -122,15 +121,15 @@ func (b *Backend) UpdateComponent(id, version string) (updates.Result, error) {
 	return m.Install(id, version)
 }
 func (b *Backend) RollbackComponent(id string) (updates.Result, error) {
-	if bundledSessionEngine(id) {
-		return updates.Result{}, fmt.Errorf("This engine is bundled with Connect VPN")
-	}
 	b.mu.Lock()
 	m, e := b.updateManagerLocked()
 	running := b.state.Running
 	b.mu.Unlock()
 	if e != nil {
 		return updates.Result{}, e
+	}
+	if usesBundledTelemetry(m.Baselines[id]) {
+		return updates.Result{}, fmt.Errorf("This engine is bundled with Connect VPN")
 	}
 	if id == "app" && running {
 		return updates.Result{}, fmt.Errorf("Disconnect VPN before updating the application")
@@ -141,6 +140,11 @@ func (b *Backend) resolveComponentLocked(id, name, fallback string) (string, err
 	m, e := b.updateManagerForLocked(id)
 	if e != nil {
 		return "", e
+	}
+	if usesBundledTelemetry(m.Baselines[id]) {
+		// Older app versions may have selected an unmodified upstream core.
+		// Keep its slot on disk for users who roll back the application.
+		return fallback, nil
 	}
 	return m.Resolve(id, name, fallback)
 }

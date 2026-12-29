@@ -127,6 +127,11 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	if fileMissing(plan.engineBinary) {
 		return proxyStartPlan{}, fmt.Errorf("ядро %s не найдено", protocolOf(plan.node))
 	}
+	component := protocolOf(plan.node)
+	plan.engineBinary, err = b.resolveComponentLocked(component, component+".exe", plan.engineBinary)
+	if err != nil {
+		return proxyStartPlan{}, err
+	}
 	plan.hevBinary = runtimeConfig.Core.HevBinary
 	plan.coreLogLevel = runtimeConfig.Core.LogLevel
 	plan.trafficStatsFile = ""
