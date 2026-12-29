@@ -2,15 +2,36 @@ $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $out=Join-Path $root 'runtime/bin/windows-amd64'
 New-Item -ItemType Directory -Force $out | Out-Null
-$scratch=Join-Path $root '.tmp/xray-v26.11.9'
+function Build-ConnectEngine($name, $repository, $commit, $entrypoint) {
+ $source = Join-Path $root ".tmp/connect-engine-$name-$commit"
+ if (!(Test-Path (Join-Path $source '.git'))) {
+  New-Item -ItemType Directory -Force $source | Out-Null
+  git -C $source init -q
+  if ($LASTEXITCODE) { throw "Cannot initialize $name source" }
+ }
+ git -C $source fetch --depth 1 $repository $commit
+ if ($LASTEXITCODE) { throw "Cannot fetch $name source" }
+ git -C $source checkout --force --detach $commit
+ if ($LASTEXITCODE) { throw "Cannot check out $name source" }
+ $patch = Join-Path $PSScriptRoot "engine-patches/$name.patch"
+ # The scratch checkout may already contain the new source files from a previous build.
+ git -C $source apply --index $patch
+ if ($LASTEXITCODE) { throw "Cannot apply $name telemetry patch" }
+ Push-Location $source
+ try {
+  go build -trimpath -buildvcs=false -ldflags '-s -w' -o (Join-Path $out "$name.exe") $entrypoint
+  if ($LASTEXITCODE) { throw "Cannot build $name" }
+ } finally {
+  Pop-Location
+ }
+ $licenseName = if ($name -eq 'xray') { 'Xray-LICENSE.txt' } else { 'TSudoku-LICENSE.txt' }
+ Copy-Item -LiteralPath (Join-Path $source 'LICENSE') -Destination (Join-Path $out $licenseName)
+}
+$env:CGO_ENABLED = '0'
+Build-ConnectEngine 'xray' 'https://github.com/XTLS/Xray-core.git' '676eaf66f8f05d4d558ee7a74b4736623d3feeb9' './main'
+Build-ConnectEngine 'tsudoku' 'https://github.com/SUDOKU-ASCII/tsudoku.git' '853aaf6ea9e3bf03cf75402841efc94bb65f7e95' './cmd/tsudoku'
+$scratch = Join-Path $root '.tmp/connect-geo'
 New-Item -ItemType Directory -Force $scratch | Out-Null
-$archive=Join-Path $scratch 'Xray-windows-64.zip'
-Invoke-WebRequest 'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip' -OutFile $archive
-$expected='1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d'
-if((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected){throw 'Xray archive checksum mismatch'}
-Expand-Archive -LiteralPath $archive -DestinationPath $scratch -Force
-Copy-Item -LiteralPath (Join-Path $scratch 'xray.exe') -Destination $out
-Copy-Item -LiteralPath (Join-Path $scratch 'LICENSE') -Destination (Join-Path $out 'Xray-LICENSE.txt')
 $geoVersion='202611252204'
 $geoFiles=@{
  'geoip.dat'='d4ec4c5e5d5a38c1399964ea9fd8c94288426a3b31b483904b67819fc07f4466'
@@ -25,7 +46,3 @@ foreach($name in $geoFiles.Keys) {
  Copy-Item -LiteralPath (Join-Path $scratch $name) -Destination $out
 }
 Set-Content -LiteralPath (Join-Path $out 'geo-version.txt') -Value $geoVersion -Encoding ascii
-$tsudoku = Join-Path $out 'tsudoku.exe'
-Invoke-WebRequest 'https://github.com/SUDOKU-ASCII/tsudoku/releases/download/v2.0.0/tsudoku-windows-amd64.exe' -OutFile $tsudoku
-if ((Get-FileHash -LiteralPath $tsudoku -Algorithm SHA256).Hash -ne '384192c87850a5bb5dcf47c9f0313e3205cb86b3afd9f5a9a3ed2c83544c9125') { throw 'TSudoku v2.0.0 checksum mismatch' }
-Copy-Item -LiteralPath (Join-Path $root 'build/licenses/TSudoku-LICENSE.txt') -Destination $out

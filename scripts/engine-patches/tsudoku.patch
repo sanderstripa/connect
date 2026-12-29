@@ -1,0 +1,241 @@
+diff --git a/api/clash.go b/api/clash.go
+index 63c5d82..45cc588 100644
+--- a/api/clash.go
++++ b/api/clash.go
+@@ -476,8 +476,8 @@ func (c *Client) snapshot() any {
+ 			InboundName: "tsudoku", DNSMode: "normal"}
+ 		md.SourceIP, md.SourcePort = port(k.Source)
+ 		md.InboundIP, md.InboundPort = port(k.Inbound)
+-		if k.IP.IsValid() {
+-			md.DestIP = k.IP.String()
++		if ip := k.DestinationIP(); ip.IsValid() {
++			md.DestIP = ip.String()
+ 		} else if ip, err := netip.ParseAddr(k.Host); err == nil { // an address given as a name
+ 			md.DestIP, md.Host = ip.String(), ""
+ 		}
+diff --git a/proxy/client.go b/proxy/client.go
+index 2900bab..9f5ea9c 100644
+--- a/proxy/client.go
++++ b/proxy/client.go
+@@ -227,7 +227,11 @@ func (c *Client) connect(app net.Conn, typ string, a addr) (conn net.Conn, err e
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return c.Track.conn(conn, c.tracked("tcp", typ, app, a, act, rule)), nil
++	tracked := c.tracked("tcp", typ, app, a, act, rule)
++	if tracked != nil && act == route.Direct {
++		tracked.IP = addrPort(conn.RemoteAddr()).Addr()
++	}
++	return c.Track.conn(conn, tracked), nil
+ }
+ 
+ // tracked describes a connection for the tracker.
+@@ -330,14 +334,31 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+ 
+ 	peer := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
+ 	var app atomic.Pointer[netip.AddrPort] // where replies go
+-	back := func(d Datagrams) {
+-		defer conn.Close() // the way failed: so did the association
++	type udpRoute struct {
++		action route.Action
++		target addr
++	}
++	type udpWay struct {
++		datagrams Datagrams
++		lastSent  time.Time
++		lastReply atomic.Int64
++		closed    atomic.Bool
++	}
++	back := func(way *udpWay) {
++		defer func() {
++			way.closed.Store(true)
++			way.datagrams.Close()
++			if c.Track == nil {
++				conn.Close()
++			}
++		}()
+ 		var buf [3 + mux.MaxDatagram]byte
+ 		for {
+-			p, err := d.ReadDatagram()
++			p, err := way.datagrams.ReadDatagram()
+ 			if err != nil {
+ 				return
+ 			}
++			way.lastReply.Store(time.Now().UnixNano())
+ 			if to := app.Load(); to != nil {
+ 				n := copy(buf[3:], p)
+ 				pc.WriteToUDPAddrPort(buf[:3+n], *to)
+@@ -345,18 +366,32 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+ 		}
+ 	}
+ 	go func() {
+-		var ways [route.Direct + 1]Datagrams
++		ways := make(map[udpRoute]*udpWay)
+ 		defer func() {
+-			for _, d := range ways {
+-				if d != nil {
+-					d.Close()
+-				}
++			for _, way := range ways {
++				way.datagrams.Close()
+ 			}
+ 		}()
++		const idle = time.Minute
++		var sweepAt time.Time
+ 		var buf [3 + mux.MaxDatagram]byte
+ 		for {
++			now := time.Now()
++			if c.Track != nil && !now.Before(sweepAt) {
++				sweepAt = now.Add(15 * time.Second)
++				pc.SetReadDeadline(sweepAt)
++				for key, way := range ways {
++					if way.closed.Load() || (now.Sub(way.lastSent) >= idle && now.UnixNano()-way.lastReply.Load() >= int64(idle)) {
++						delete(ways, key)
++						way.datagrams.Close()
++					}
++				}
++			}
+ 			n, from, err := pc.ReadFromUDPAddrPort(buf[:])
+ 			if err != nil {
++				if e, ok := err.(net.Error); ok && e.Timeout() && c.Track != nil {
++					continue
++				}
+ 				return
+ 			}
+ 			// Only the SOCKS client may use the association; fragments
+@@ -376,7 +411,15 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+ 			if act == route.Reject {
+ 				continue
+ 			}
+-			if ways[act] == nil {
++			key := udpRoute{action: act}
++			if c.Track != nil {
++				key.target = a
++			}
++			way := ways[key]
++			if way != nil && way.closed.Load() {
++				way = nil
++			}
++			if way == nil {
+ 				var d Datagrams
+ 				if act == route.Direct {
+ 					d, err = c.direct()
+@@ -389,11 +432,21 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+ 				if err != nil {
+ 					continue
+ 				}
+-				// Tracked as the target of its first datagram.
+-				ways[act] = c.Track.datagrams(d, c.tracked("udp", "Socks5", conn, a, act, rule))
+-				go back(ways[act])
++				tracked := c.tracked("udp", "Socks5", conn, a, act, rule)
++				way = &udpWay{}
++				if tracked != nil {
++					tracked.Source = from
++					way.datagrams = c.Track.datagrams(d, tracked, func() { way.closed.Store(true) })
++				} else {
++					way.datagrams = d
++				}
++				ways[key] = way
++				go back(way)
++			}
++			way.lastSent = time.Now()
++			if err := way.datagrams.WriteDatagram(buf[3:n]); err != nil {
++				way.datagrams.Close()
+ 			}
+-			ways[act].WriteDatagram(buf[3:n])
+ 		}
+ 	}()
+ 	io.Copy(io.Discard, r)
+diff --git a/proxy/track.go b/proxy/track.go
+index e322c5d..6320fcb 100644
+--- a/proxy/track.go
++++ b/proxy/track.go
+@@ -36,9 +36,10 @@ type Tracked struct {
+ 	Rule    string // the rule that routed it, as route.Router.Route names it
+ 	Start   time.Time
+ 
+-	up, down atomic.Uint64
+-	close    func() error
+-	t        *Tracker
++	resolvedIP atomic.Pointer[netip.Addr]
++	up, down   atomic.Uint64
++	close      func() error
++	t          *Tracker
+ }
+ 
+ func NewTracker() *Tracker { return &Tracker{conns: make(map[*Tracked]struct{})} }
+@@ -81,6 +82,17 @@ func (t *Tracker) Close(id string) bool {
+ 	return found
+ }
+ 
++// DestinationIP returns the destination address when supplied or observed.
++func (c *Tracked) DestinationIP() netip.Addr {
++	if c.IP.IsValid() {
++		return c.IP
++	}
++	if ip := c.resolvedIP.Load(); ip != nil {
++		return *ip
++	}
++	return netip.Addr{}
++}
++
+ func (c *Tracked) Up() uint64   { return c.up.Load() }
+ func (c *Tracked) Down() uint64 { return c.down.Load() }
+ 
+@@ -167,32 +179,49 @@ func (tc *trackedConn) Close() error {
+ }
+ 
+ // datagrams tracks d as c.
+-func (t *Tracker) datagrams(d Datagrams, c *Tracked) Datagrams {
++func (t *Tracker) datagrams(d Datagrams, c *Tracked, onClose func()) Datagrams {
+ 	if t == nil {
+ 		return d
+ 	}
+ 	td := &trackedDatagrams{Datagrams: d}
++	td.close = sync.OnceValue(func() error {
++		onClose()
++		err := td.Datagrams.Close()
++		c.remove()
++		return err
++	})
+ 	td.c = t.add(c, td.Close)
+ 	return td
+ }
+ 
+ type trackedDatagrams struct {
+ 	Datagrams
+-	c *Tracked
++	c     *Tracked
++	close func() error
+ }
+ 
+ func (td *trackedDatagrams) ReadDatagram() ([]byte, error) {
+ 	p, err := td.Datagrams.ReadDatagram()
+-	td.c.count(false, len(p))
++	if source, payload, parseErr := parseAddr(p); parseErr == nil {
++		td.c.count(false, len(payload))
++		if source.ip.IsValid() && source.port == td.c.Port {
++			ip := source.ip
++			td.c.resolvedIP.CompareAndSwap(nil, &ip)
++		}
++	}
+ 	return p, err
+ }
+ 
+ func (td *trackedDatagrams) WriteDatagram(p []byte) error {
+-	td.c.count(true, len(p))
+-	return td.Datagrams.WriteDatagram(p)
++	err := td.Datagrams.WriteDatagram(p)
++	if err == nil {
++		if _, payload, parseErr := parseAddr(p); parseErr == nil {
++			td.c.count(true, len(payload))
++		}
++	}
++	return err
+ }
+ 
+ func (td *trackedDatagrams) Close() error {
+-	td.c.remove()
+-	return td.Datagrams.Close()
++	return td.close()
+ }

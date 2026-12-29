@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useConnectionElapsed } from '../composables/useConnectionElapsed';
-import { ArrowRight, ShieldCheck } from 'lucide-vue-next';
+import { ArrowRight, ShieldCheck, X } from 'lucide-vue-next';
 import type { RuntimeState, NodeConfig, UsageDay } from '../types';
 const props = defineProps<{page:string;state?:RuntimeState;active?:NodeConfig;days:UsageDay[];lifetimeBytes?:number;usageAvailable:boolean;language:string;busy:boolean}>();
-const emit = defineEmits<{connections:[];servers:[];'close-all':[]}>();
+const emit = defineEmits<{connections:[];servers:[];'close-all':[];'close-connection':[id:string]}>();
 const t=(ru:string,en:string)=>props.language==='en'?en:ru;
 function bytes(n?:number) {
   if (typeof n!=='number' || !Number.isFinite(n)) return '—';
@@ -131,8 +131,13 @@ const visibleConnections=computed(()=>props.page==='home'?connections.value.slic
     </template>
     <section v-if="page==='home'||page==='connections'" class="connection-table">
       <div class="table-heading"><strong>{{t('Активные соединения','Active connections')}} <small v-if="!state?.connectionsError">· {{connections.length}}</small></strong><button v-if="page==='home'" @click="emit('connections')">{{t('Все соединения','All connections')}} <ArrowRight :size="15"/></button><button v-else class="secondary" :disabled="busy||!state?.running" @click="emit('close-all')">{{t('Закрыть все','Close all')}}</button></div>
-      <table><thead><tr><th>{{t('Назначение','Destination')}}</th><th>{{t('Маршрут','Route')}}</th><th>{{t('Время','Time')}}</th><th>↓</th><th>↑</th></tr></thead><tbody>
-        <tr v-for="c in visibleConnections" :key="c.id"><td :title="c.destination">{{c.destination}}<small>{{c.network.toUpperCase()}}<template v-if="c.association"> · {{t('ассоциация','association')}}</template></small></td><td>{{c.direction==='proxy'?'VPN':c.direction==='direct'?t('Напрямую','Direct'):'—'}}</td><td>{{duration(c.startedAt)}}</td><td>{{bytes(c.rx)}}</td><td>{{bytes(c.tx)}}</td></tr>
+      <table><thead><tr><th>{{t('Назначение','Destination')}}</th><th>{{t('Маршрут','Route')}}</th><th>{{t('Время','Time')}}</th><th>↓</th><th>↑</th><th v-if="page==='connections'"></th></tr></thead><tbody>
+        <tr v-for="c in visibleConnections" :key="c.id">
+          <td :title="c.destination">{{c.destination}}<small>{{c.network.toUpperCase()}}<template v-if="c.destinationIp && !c.destination.startsWith(c.destinationIp+':') && !c.destination.startsWith('['+c.destinationIp+']:')"> · {{c.destinationIp}}</template></small></td>
+          <td>{{c.direction==='proxy'?'VPN':c.direction==='direct'?t('Напрямую','Direct'):'—'}}</td>
+          <td>{{duration(c.startedAt)}}</td><td>{{bytes(c.rx)}}</td><td>{{bytes(c.tx)}}</td>
+          <td v-if="page==='connections'"><button class="secondary connection-close" :aria-label="t('Закрыть соединение','Close connection')+' '+c.destination" :disabled="busy" @click="emit('close-connection', c.id)"><X :size="14" /></button></td>
+        </tr>
       </tbody></table>
       <p v-if="state?.connectionsError" class="hint" role="status">{{t('Детальная телеметрия активных соединений недоступна для текущего ядра.','Detailed live connection telemetry is unavailable for the current engine.')}}</p>
       <p v-else-if="!visibleConnections.length" class="hint">{{t('Нет зарегистрированных соединений','No recorded connections')}}</p>

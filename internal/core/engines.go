@@ -317,7 +317,7 @@ func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (s
 				rules = append(rules, map[string]any{"type": "field", "domain": domains, "outboundTag": "direct"})
 			}
 		}
-		engine = map[string]any{"log": map[string]any{"loglevel": "warning"}, "inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": map[string]any{"auth": "noauth", "udp": true}}}, "outbounds": []any{engine, map[string]any{"tag": "direct", "protocol": "freedom"}, map[string]any{"tag": "quic-fallback", "protocol": "blackhole"}}, "routing": map[string]any{"domainStrategy": "AsIs", "rules": rules}}
+		engine = map[string]any{"log": map[string]any{"loglevel": "warning"}, "inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": port, "tag": "connect-socks", "protocol": "socks", "settings": map[string]any{"auth": "noauth", "udp": true}}}, "outbounds": []any{engine, map[string]any{"tag": "direct", "protocol": "freedom"}, map[string]any{"tag": "quic-fallback", "protocol": "blackhole"}}, "routing": map[string]any{"domainStrategy": "AsIs", "rules": rules}}
 	}
 	configPath := filepath.Join(dir, "engine.json")
 	if e := writeJSONFile(configPath, engine); e != nil {

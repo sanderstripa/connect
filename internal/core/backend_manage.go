@@ -46,7 +46,7 @@ func (b *Backend) SwitchNode(nodeID string) error {
 }
 
 func (b *Backend) StartReverseForwarder() error {
- return errors.New("reverse forwarder is unavailable for supported protocols")
+	return errors.New("reverse forwarder is unavailable for supported protocols")
 }
 
 func (b *Backend) StopReverseForwarder() error {
@@ -319,52 +319,34 @@ func (b *Backend) CloseConnection(connectionID string) error {
 		return errors.New("connection id is empty")
 	}
 
-	b.mu.RLock()
-	conn, ok := b.connections[connectionID]
-	api := b.sessionAPI
-	var snapshot ActiveConnection
-	if ok && conn != nil {
-		snapshot = *conn
-	}
-	b.mu.RUnlock()
-	if !ok {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.connections[connectionID] == nil || b.sessionAPI == nil {
 		return fmt.Errorf("connection not found: %s", connectionID)
 	}
-
-	if api == nil { return errors.New("connection telemetry unavailable") }
-	if err := api.close(snapshot.ID); err != nil {
+	if err := b.sessionAPI.close(connectionID); err != nil {
 		return err
 	}
-
-	b.mu.Lock()
 	delete(b.connections, connectionID)
 	b.state.Connections = topConnections(b.connections, len(b.connections))
 	b.emitStateLocked()
-	b.mu.Unlock()
 	return nil
 }
 
 func (b *Backend) CloseAllConnections() error {
-	b.mu.RLock()
-	running := b.state.Running
-	withTun := b.state.TunRunning
-	api := b.sessionAPI
-	b.mu.RUnlock()
-
-	if running && api != nil {
-		return api.close("")
-	}
-	if running {
-		if err := b.RestartProxy(StartRequest{WithTun: withTun}); err != nil {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.state.CoreRunning {
+		if b.sessionAPI == nil {
+			return errors.New("connection telemetry unavailable")
+		}
+		if err := b.sessionAPI.close(""); err != nil {
 			return err
 		}
 	}
-
-	b.mu.Lock()
 	b.connections = map[string]*ActiveConnection{}
 	b.state.Connections = []ActiveConnection{}
 	b.emitStateLocked()
-	b.mu.Unlock()
 	return nil
 }
 
@@ -372,7 +354,9 @@ func (b *Backend) GetUsageHistory(limit int) []UsageDay {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	days := append([]UsageDay(nil), b.usageDays...)
-	for i := range days { days[i].Hours = append([]UsageHour(nil), days[i].Hours...) }
+	for i := range days {
+		days[i].Hours = append([]UsageHour(nil), days[i].Hours...)
+	}
 	sort.Slice(days, func(i, j int) bool { return days[i].Date < days[j].Date })
 	if limit <= 0 || limit > len(days) {
 		limit = len(days)

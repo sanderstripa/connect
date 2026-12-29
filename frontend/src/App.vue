@@ -148,6 +148,9 @@ async function checkNetwork() {
     networkResult.value = parts.join(" · ");
   });
 }
+async function closeConnection(id: string) {
+  await action(async () => { await api.closeConnection(id); await reload(); });
+}
 async function closeConnections() {
   if (!running.value) return;
   if (!closeAllConfirm.value) { closeAllConfirm.value = true; return; }
@@ -613,7 +616,7 @@ onBeforeUnmount(() => {
         <div><h1>{{page==='settings' && section!=='menu' ? settingItems.find(i=>i.id===section)?.title : page==='updates' ? t('Обновления','Updates') : page==='servers' ? t('Профили VPN','VPN profiles') : page==='connections' ? t('Активные соединения','Active connections') : navItems.find(i=>i.id===navActive)?.label}}</h1><p>{{page==='home'?t('Мониторинг подключения','Connection monitoring'):'Connect VPN'}}</p></div>
         <button class="primary" :disabled="busy || (!active && !running)" @click="toggle"><Power :size="16"/>{{running?t('Отключить','Disconnect'):t('Подключить','Connect')}}</button>
       </div>
-      <MonitorPanel v-if="expanded && ['home','connections','statistics'].includes(page)" :page="page" :state="state" :active="active" :days="usage" :lifetime-bytes="lifetimeBytes" :usage-available="usageAvailable" :language="language" :busy="busy" @connections="navigate('connections')" @servers="navigate('servers')" @close-all="closeConnections" />
+      <MonitorPanel v-if="expanded && ['home','connections','statistics'].includes(page)" :page="page" :state="state" :active="active" :days="usage" :lifetime-bytes="lifetimeBytes" :usage-available="usageAvailable" :language="language" :busy="busy" @connections="navigate('connections')" @servers="navigate('servers')" @close-all="closeConnections" @close-connection="closeConnection" />
       <template v-else-if="page === 'home'">
         <section class="connection">
           <div class="status">
@@ -860,7 +863,7 @@ onBeforeUnmount(() => {
       </div>
       </div>
     </template>
-    <div v-if="closeAllConfirm" class="modal-backdrop" @click.self="closeAllConfirm=false"><section class="import-modal" role="dialog" aria-modal="true"><p>{{t('Закрыть соединения? При необходимости VPN будет переподключён.','Close connections? VPN will reconnect if needed.')}}</p><div class="handoff-actions"><button class="secondary" @click="closeAllConfirm=false">{{tr('Отмена')}}</button><button class="primary" @click="closeConnections">{{t('Закрыть все','Close all')}}</button></div></section></div>
+    <div v-if="closeAllConfirm" class="modal-backdrop" @click.self="closeAllConfirm=false"><section class="import-modal" role="dialog" aria-modal="true"><p>{{t('Закрыть все активные соединения?','Close all active connections?')}}</p><div class="handoff-actions"><button class="secondary" @click="closeAllConfirm=false">{{tr('Отмена')}}</button><button class="primary" @click="closeConnections">{{t('Закрыть все','Close all')}}</button></div></section></div>
     <div v-if="message" class="toast" role="status">{{ tr(message) }}</div>
     <div v-if="browserHandoff" class="modal-backdrop" @click.self="browserHandoff = false">
       <section class="import-modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title"

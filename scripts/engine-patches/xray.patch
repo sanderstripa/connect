@@ -1,0 +1,405 @@
+diff --git a/app/dispatcher/connect_sessions.go b/app/dispatcher/connect_sessions.go
+new file mode 100644
+index 0000000..d9e17b0
+--- /dev/null
++++ b/app/dispatcher/connect_sessions.go
+@@ -0,0 +1,187 @@
++package dispatcher
++
++import (
++	"context"
++	"crypto/subtle"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"os"
++	"strconv"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/xtls/xray-core/common"
++	"github.com/xtls/xray-core/common/buf"
++	"github.com/xtls/xray-core/common/net"
++	"github.com/xtls/xray-core/common/session"
++	"github.com/xtls/xray-core/transport"
++)
++
++var connectSessions = struct {
++	sync.Mutex
++	next uint64
++	rows map[string]*connectSession
++}{rows: make(map[string]*connectSession)}
++
++type connectSession struct {
++	ID       string            `json:"id"`
++	Start    time.Time         `json:"start"`
++	Chains   []string          `json:"chains"`
++	Metadata map[string]string `json:"metadata"`
++	Upload   atomic.Uint64     `json:"-"`
++	Download atomic.Uint64     `json:"-"`
++	close    func()
++}
++
++type connectSessionSnapshot struct {
++	*connectSession
++	Upload   uint64 `json:"upload"`
++	Download uint64 `json:"download"`
++}
++
++var connectSessionAddress = os.Getenv("CONNECT_XRAY_SESSION_ADDRESS")
++
++func (*DefaultDispatcher) startConnectSessions() error {
++	if connectSessionAddress == "" {
++		return nil
++	}
++	host, port, err := net.SplitHostPort(connectSessionAddress)
++	secret := os.Getenv("CONNECT_XRAY_SESSION_SECRET")
++	if err != nil || host != "127.0.0.1" || port == "" || len(secret) != 64 {
++		return fmt.Errorf("invalid Connect session API settings")
++	}
++	listener, err := net.Listen("tcp4", connectSessionAddress)
++	if err != nil {
++		return err
++	}
++	mux := http.NewServeMux()
++	mux.HandleFunc("GET /connections", func(w http.ResponseWriter, _ *http.Request) {
++		connectSessions.Lock()
++		rows := make([]connectSessionSnapshot, 0, len(connectSessions.rows))
++		for _, row := range connectSessions.rows {
++			rows = append(rows, connectSessionSnapshot{row, row.Upload.Load(), row.Download.Load()})
++		}
++		connectSessions.Unlock()
++		w.Header().Set("Content-Type", "application/json")
++		_ = json.NewEncoder(w).Encode(map[string]any{"connections": rows})
++	})
++	mux.HandleFunc("DELETE /connections", func(w http.ResponseWriter, _ *http.Request) {
++		connectSessions.Lock()
++		rows := make([]*connectSession, 0, len(connectSessions.rows))
++		for _, row := range connectSessions.rows {
++			rows = append(rows, row)
++		}
++		connectSessions.Unlock()
++		for _, row := range rows {
++			row.close()
++		}
++		w.WriteHeader(http.StatusNoContent)
++	})
++	mux.HandleFunc("DELETE /connections/{id}", func(w http.ResponseWriter, r *http.Request) {
++		connectSessions.Lock()
++		row := connectSessions.rows[r.PathValue("id")]
++		connectSessions.Unlock()
++		if row == nil {
++			http.NotFound(w, r)
++			return
++		}
++		row.close()
++		w.WriteHeader(http.StatusNoContent)
++	})
++	server := &http.Server{
++		ReadHeaderTimeout: 2 * time.Second,
++		IdleTimeout:       30 * time.Second,
++		WriteTimeout:      5 * time.Second,
++		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
++				http.Error(w, "Unauthorized", http.StatusUnauthorized)
++				return
++			}
++			mux.ServeHTTP(w, r)
++		}),
++	}
++	go server.Serve(listener)
++	return nil
++}
++
++func trackConnectSession(ctx context.Context, link *transport.Link, target net.Destination, tag string) (context.Context, func()) {
++	inbound := session.InboundFromContext(ctx)
++	if connectSessionAddress == "" || inbound == nil || inbound.Tag != "connect-socks" || tag == "quic-fallback" {
++		return ctx, func() {}
++	}
++	meta := map[string]string{
++		"network": target.Network.SystemString(), "destinationPort": target.Port.String(),
++	}
++	if inbound.Source.Address != nil {
++		meta["sourceIP"], meta["sourcePort"] = inbound.Source.Address.String(), inbound.Source.Port.String()
++	}
++	if target.Address.Family().IsDomain() {
++		meta["host"] = target.Address.Domain()
++	} else {
++		meta["destinationIP"] = target.Address.String()
++	}
++	ctx, cancel := context.WithCancel(ctx)
++	reader := link.Reader
++	writer := link.Writer
++	row := &connectSession{Start: time.Now(), Chains: []string{tag}, Metadata: meta}
++	finish := sync.OnceFunc(func() {
++		cancel()
++		connectSessions.Lock()
++		delete(connectSessions.rows, row.ID)
++		connectSessions.Unlock()
++	})
++	row.close = func() {
++		finish()
++		common.Interrupt(reader)
++		common.Interrupt(writer)
++	}
++	link.Reader = &connectSessionReader{Reader: reader, count: &row.Upload}
++	link.Writer = &connectSessionWriter{Writer: writer, count: &row.Download}
++	connectSessions.Lock()
++	connectSessions.next++
++	row.ID = strconv.FormatUint(connectSessions.next, 10)
++	connectSessions.rows[row.ID] = row
++	connectSessions.Unlock()
++	return ctx, finish
++}
++
++type connectSessionReader struct {
++	buf.Reader
++	count *atomic.Uint64
++}
++
++func (r *connectSessionReader) ReadMultiBuffer() (buf.MultiBuffer, error) {
++	mb, err := r.Reader.ReadMultiBuffer()
++	r.count.Add(uint64(mb.Len()))
++	return mb, err
++}
++
++func (r *connectSessionReader) ReadMultiBufferTimeout(timeout time.Duration) (buf.MultiBuffer, error) {
++	if reader, ok := r.Reader.(buf.TimeoutReader); ok {
++		mb, err := reader.ReadMultiBufferTimeout(timeout)
++		r.count.Add(uint64(mb.Len()))
++		return mb, err
++	}
++	return nil, buf.ErrNotTimeoutReader
++}
++
++func (r *connectSessionReader) Interrupt() { common.Interrupt(r.Reader) }
++
++type connectSessionWriter struct {
++	buf.Writer
++	count *atomic.Uint64
++}
++
++func (w *connectSessionWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
++	n := mb.Len()
++	if err := w.Writer.WriteMultiBuffer(mb); err != nil {
++		return err
++	}
++	w.count.Add(uint64(n))
++	return nil
++}
++
++func (w *connectSessionWriter) Close() error { return common.Close(w.Writer) }
++func (w *connectSessionWriter) Interrupt()   { common.Interrupt(w.Writer) }
+diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
+index cae9735..5c97e54 100644
+--- a/app/dispatcher/default.go
++++ b/app/dispatcher/default.go
+@@ -130,8 +130,8 @@ func (*DefaultDispatcher) Type() interface{} {
+ }
+ 
+ // Start implements common.Runnable.
+-func (*DefaultDispatcher) Start() error {
+-	return nil
++func (d *DefaultDispatcher) Start() error {
++	return d.startConnectSessions()
+ }
+ 
+ // Close implements common.Closable.
+@@ -504,5 +504,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
+ 		log.Record(accessMessage)
+ 	}
+ 
++	ctx, finish := trackConnectSession(ctx, link, destination, handler.Tag())
++	defer finish()
+ 	handler.Dispatch(ctx, link)
+ }
+diff --git a/proxy/socks/server.go b/proxy/socks/server.go
+index d68e5c4..6e30c59 100644
+--- a/proxy/socks/server.go
++++ b/proxy/socks/server.go
+@@ -193,7 +193,7 @@ func (s *Server) processTCP(ctx context.Context, conn stat.Connection, dispatche
+ }
+ 
+ func (s *Server) handleUDPPayload(ctx context.Context, conn stat.Connection, dispatcher routing.Dispatcher) error {
+-	udpServer := udp.NewDispatcher(dispatcher, func(ctx context.Context, packet *udp_proto.Packet) {
++	sendResponse := func(ctx context.Context, packet *udp_proto.Packet) {
+ 		payload := packet.Payload
+ 		errors.LogDebug(ctx, "writing back UDP response with ", payload.Len(), " bytes")
+ 
+@@ -221,10 +221,14 @@ func (s *Server) handleUDPPayload(ctx context.Context, conn stat.Connection, dis
+ 
+ 		conn.Write(udpMessage.Bytes())
+ 		udpMessage.Release()
+-	})
+-	defer udpServer.RemoveRay()
+-
++	}
+ 	inbound := session.InboundFromContext(ctx)
++	separateDestinations := inbound != nil && inbound.Tag == "connect-socks"
++	udpServer := udp.NewDispatcher(dispatcher, sendResponse)
++	if separateDestinations {
++		udpServer = udp.NewDestinationDispatcher(dispatcher, sendResponse)
++	}
++	defer udpServer.RemoveRay()
+ 
+ 	var dest *net.Destination
+ 
+@@ -275,7 +279,15 @@ func (s *Server) handleUDPPayload(ctx context.Context, conn stat.Connection, dis
+ 
+ 			payload.UDP = &destination
+ 
+-			if !s.cone || dest == nil {
++			if separateDestinations {
++				currentPacketCtx = session.ContextWithOutbounds(currentPacketCtx, nil)
++				content := session.ContentFromContext(ctx)
++				if content != nil {
++					copy := *content
++					currentPacketCtx = session.ContextWithContent(currentPacketCtx, &copy)
++				}
++			}
++			if separateDestinations || !s.cone || dest == nil {
+ 				dest = &destination
+ 			}
+ 
+diff --git a/transport/internet/udp/dispatcher.go b/transport/internet/udp/dispatcher.go
+index 963ce66..7ea3968 100644
+--- a/transport/internet/udp/dispatcher.go
++++ b/transport/internet/udp/dispatcher.go
+@@ -5,6 +5,7 @@ import (
+ 	goerrors "errors"
+ 	"io"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/xtls/xray-core/common"
+@@ -24,7 +25,7 @@ type connEntry struct {
+ 	link   *transport.Link
+ 	timer  *signal.ActivityTimer
+ 	cancel context.CancelFunc
+-	closed bool
++	closed atomic.Bool
+ }
+ 
+ func (c *connEntry) Close() error {
+@@ -33,10 +34,9 @@ func (c *connEntry) Close() error {
+ }
+ 
+ func (c *connEntry) terminate() {
+-	if c.closed {
+-		panic("terminate called more than once")
++	if c.closed.Swap(true) {
++		return
+ 	}
+-	c.closed = true
+ 	c.cancel()
+ 	common.Interrupt(c.link.Reader)
+ 	common.Interrupt(c.link.Writer)
+@@ -44,11 +44,12 @@ func (c *connEntry) terminate() {
+ 
+ type Dispatcher struct {
+ 	sync.RWMutex
+-	conn       *connEntry
+-	dispatcher routing.Dispatcher
+-	callback   ResponseCallback
+-	callClose  func() error
+-	closed     bool
++	conn         *connEntry
++	destinations map[net.Destination]*connEntry
++	dispatcher   routing.Dispatcher
++	callback     ResponseCallback
++	callClose    func() error
++	closed       bool
+ }
+ 
+ func NewDispatcher(dispatcher routing.Dispatcher, callback ResponseCallback) *Dispatcher {
+@@ -58,13 +59,26 @@ func NewDispatcher(dispatcher routing.Dispatcher, callback ResponseCallback) *Di
+ 	}
+ }
+ 
++// NewDestinationDispatcher opens a routed UDP ray for each destination.
++func NewDestinationDispatcher(dispatcher routing.Dispatcher, callback ResponseCallback) *Dispatcher {
++	v := NewDispatcher(dispatcher, callback)
++	v.destinations = make(map[net.Destination]*connEntry)
++	return v
++}
++
+ func (v *Dispatcher) RemoveRay() {
+ 	v.Lock()
+-	defer v.Unlock()
+ 	v.closed = true
+-	if v.conn != nil {
+-		v.conn.Close()
+-		v.conn = nil
++	entries := v.destinations
++	v.destinations = nil
++	entry := v.conn
++	v.conn = nil
++	v.Unlock()
++	for _, destEntry := range entries {
++		destEntry.Close()
++	}
++	if entry != nil {
++		entry.Close()
+ 	}
+ }
+ 
+@@ -76,12 +90,12 @@ func (v *Dispatcher) getInboundRay(ctx context.Context, dest net.Destination) (*
+ 		return nil, errors.New("dispatcher is closed")
+ 	}
+ 
+-	if v.conn != nil {
+-		if v.conn.closed {
+-			v.conn = nil
+-		} else {
+-			return v.conn, nil
+-		}
++	entry := v.conn
++	if v.destinations != nil {
++		entry = v.destinations[dest]
++	}
++	if entry != nil && !entry.closed.Load() {
++		return entry, nil
+ 	}
+ 
+ 	errors.LogInfo(ctx, "establishing new connection for ", dest)
+@@ -94,13 +108,24 @@ func (v *Dispatcher) getInboundRay(ctx context.Context, dest net.Destination) (*
+ 		return nil, errors.New("failed to dispatch request to ", dest).Base(err)
+ 	}
+ 
+-	entry := &connEntry{
++	entry = &connEntry{
+ 		link:   link,
+ 		cancel: cancel,
+ 	}
+ 
+-	entry.timer = signal.CancelAfterInactivity(ctx, entry.terminate, time.Minute)
+-	v.conn = entry
++	entry.timer = signal.CancelAfterInactivity(ctx, func() {
++		entry.terminate()
++		v.Lock()
++		if v.destinations[dest] == entry {
++			delete(v.destinations, dest)
++		}
++		v.Unlock()
++	}, time.Minute)
++	if v.destinations == nil {
++		v.conn = entry
++	} else {
++		v.destinations[dest] = entry
++	}
+ 	go handleInput(ctx, entry, dest, v.callback, v.callClose)
+ 	return entry, nil
+ }
+@@ -112,8 +137,10 @@ func (v *Dispatcher) Dispatch(ctx context.Context, destination net.Destination,
+ 	conn, err := v.getInboundRay(ctx, destination)
+ 	if err != nil {
+ 		errors.LogInfoInner(ctx, err, "failed to get inbound")
++		payload.Release()
+ 		return
+ 	}
++	conn.timer.Update()
+ 	outputStream := conn.link.Writer
+ 	if outputStream != nil {
+ 		if err := outputStream.WriteMultiBuffer(buf.MultiBuffer{payload}); err != nil {

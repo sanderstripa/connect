@@ -104,13 +104,13 @@ func TestXrayTUNQUICFallbackScopedToEngine(t *testing.T) {
 	}
 }
 
-// Test against the unmodified upstream client and server, with a loopback
+// Test the bundled upstream-derived client and server with a loopback
 // outbound SOCKS fixture. This requires neither a public VPN nor internet
 // traffic and proves a complete large response crosses the v2 handshake.
 func TestTSudokuV2LiveTransfer(t *testing.T) {
 	binary := os.Getenv("CONNECT_TEST_TSUDOKU_BIN")
 	if binary == "" {
-		t.Skip("requires official TSudoku v2.0.0 executable")
+		t.Skip("requires the bundled TSudoku v2.0.0 executable")
 	}
 	binary, err := filepath.Abs(binary)
 	if err != nil {
@@ -138,6 +138,8 @@ func TestTSudokuV2LiveTransfer(t *testing.T) {
 	defer fixture.Close()
 	payload := bytes.Repeat([]byte("Connect TSudoku integration test\n"), 16384)
 	upstreamDone := make(chan error, 1)
+	fixtureRelease := make(chan struct{})
+	defer close(fixtureRelease)
 	go func() {
 		for {
 			c, e := fixture.Accept()
@@ -178,6 +180,7 @@ func TestTSudokuV2LiveTransfer(t *testing.T) {
 				}
 				_, e := c.Write(payload)
 				upstreamDone <- e
+				<-fixtureRelease
 			}()
 		}
 	}()
@@ -233,6 +236,10 @@ func TestTSudokuV2LiveTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	api, err := configureSessionAPI(file, "tsudoku", server)
+	if err != nil {
+		t.Fatal(err)
+	}
 	launch(file)
 	if err := waitForTCPReady(ctx, local, 5*time.Second); err != nil {
 		t.Fatal(err)
@@ -254,6 +261,20 @@ func TestTSudokuV2LiveTransfer(t *testing.T) {
 	if !bytes.Equal(got, payload) {
 		t.Fatal("payload corrupted")
 	}
+	_, rows, err := api.snapshot(time.Now())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("TSudoku TCP snapshot: %v %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.Destination != "transfer.example.test:80" || row.Direction != "proxy" || row.Network != "TCP" || row.Rx != uint64(len(payload)) || row.StartedAt.IsZero() {
+			t.Fatalf("TSudoku TCP session: %+v", row)
+		}
+		if err = api.close(row.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkLiveUDP(t, local, api, "direct")
+
 	select {
 	case e := <-upstreamDone:
 		if e != nil {

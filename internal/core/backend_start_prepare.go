@@ -25,7 +25,7 @@ type proxyStartPlan struct {
 	hevBinary         string
 	coreLogLevel      string
 	trafficStatsFile  string
-	sessionAPI *sessionAPI
+	sessionAPI        *sessionAPI
 	routing           RoutingSettings
 	tun               TunSettings
 	portForwards      []PortForwardRule
@@ -111,9 +111,10 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 		return proxyStartPlan{}, err
 	}
 
-	if protocolOf(plan.node) == "tsudoku" {
-		plan.sessionAPI, err = configureSessionAPI(engineConfigPath, plan.node.ServerAddress)
-		if err != nil { return proxyStartPlan{}, err }
+	plan.sessionAPI, err = configureSessionAPI(engineConfigPath, protocolOf(plan.node), plan.node.ServerAddress)
+	if err != nil {
+		b.setStartErrorLocked(err)
+		return proxyStartPlan{}, err
 	}
 
 	plan.runtimeConfig = runtimeConfig
@@ -125,12 +126,6 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	plan.engineBinary = defaultBinaryPath(b.store.RuntimeDir(), engineName(plan.node))
 	if fileMissing(plan.engineBinary) {
 		return proxyStartPlan{}, fmt.Errorf("ядро %s не найдено", protocolOf(plan.node))
-	}
-	componentName := protocolOf(plan.node)
-	componentFile := componentName + ".exe"
-	plan.engineBinary, err = b.resolveComponentLocked(componentName, componentFile, plan.engineBinary)
-	if err != nil {
-		return proxyStartPlan{}, err
 	}
 	plan.hevBinary = runtimeConfig.Core.HevBinary
 	plan.coreLogLevel = runtimeConfig.Core.LogLevel

@@ -4,8 +4,8 @@ $connectBin=Join-Path $connectRoot 'runtime/bin/windows-amd64'
 $connectManifest=[ordered]@{}
 $connectXray=& (Join-Path $connectBin 'xray.exe') version | Select-Object -First 1
 if($LASTEXITCODE -ne 0 -or $connectXray -notmatch '^Xray\s+(\S+)'){throw 'Cannot identify Xray version'}
-$connectManifest['tsudoku.exe']=@{version='v2.0.0';sha256=(Get-FileHash (Join-Path $connectBin 'tsudoku.exe') -Algorithm SHA256).Hash.ToLowerInvariant()}
-$connectManifest['xray.exe']=@{version=('v'+$Matches[1]);sha256=(Get-FileHash (Join-Path $connectBin 'xray.exe') -Algorithm SHA256).Hash.ToLowerInvariant()}
+$connectManifest['tsudoku.exe']=@{version='v2.0.0';build='Connect';sha256=(Get-FileHash (Join-Path $connectBin 'tsudoku.exe') -Algorithm SHA256).Hash.ToLowerInvariant()}
+$connectManifest['xray.exe']=@{version=('v'+$Matches[1]);build='Connect';sha256=(Get-FileHash (Join-Path $connectBin 'xray.exe') -Algorithm SHA256).Hash.ToLowerInvariant()}
 $geoVersionFile=Join-Path $connectBin 'geo-version.txt'
 $geoVersion=(Get-Content -LiteralPath $geoVersionFile -Raw).Trim()
 if($geoVersion -notmatch '^\d{12}$'){throw 'Cannot identify GeoIP / GeoSite version'}

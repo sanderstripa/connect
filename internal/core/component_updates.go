@@ -90,13 +90,21 @@ func (b *Backend) GetUpdateStatus(id string, check, preview bool) (updates.Compo
 	if err != nil {
 		return updates.Component{}, err
 	}
-	status := m.Status(id, check, preview)
+	status := m.Status(id, check && !bundledSessionEngine(id), preview)
+	if bundledSessionEngine(id) {
+		status = updates.Component{ID: id, Installed: m.Baselines[id].Version, Build: m.Baselines[id].Build, Releases: []updates.Release{}}
+	}
 	if status.Installed == "" && status.Error == "" && runtimeErr != nil && (id == "xray" || id == "tsudoku") {
 		status.Error = runtimeErr.Error()
 	}
 	return status, nil
 }
+func bundledSessionEngine(id string) bool { return id == "xray" || id == "tsudoku" }
+
 func (b *Backend) UpdateComponent(id, version string) (updates.Result, error) {
+	if bundledSessionEngine(id) {
+		return updates.Result{}, fmt.Errorf("Update this engine with Connect VPN to retain active connection telemetry")
+	}
 	b.mu.Lock()
 	m, e := b.updateManagerLocked()
 	running := b.state.Running
@@ -110,6 +118,9 @@ func (b *Backend) UpdateComponent(id, version string) (updates.Result, error) {
 	return m.Install(id, version)
 }
 func (b *Backend) RollbackComponent(id string) (updates.Result, error) {
+	if bundledSessionEngine(id) {
+		return updates.Result{}, fmt.Errorf("This engine is bundled with Connect VPN")
+	}
 	b.mu.Lock()
 	m, e := b.updateManagerLocked()
 	running := b.state.Running

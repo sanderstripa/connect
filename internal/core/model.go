@@ -136,17 +136,18 @@ type LogEntry struct {
 }
 
 type ActiveConnection struct {
-	ID          string    `json:"id"`
-	Network     string    `json:"network"`
-	Source      string    `json:"source"`
-	Destination string    `json:"destination"`
-	Direction   string    `json:"direction"`
-	LastSeen    time.Time `json:"lastSeen"`
-	Hits        int64     `json:"hits"`
-	StartedAt time.Time `json:"startedAt"`
-	Tx uint64 `json:"tx"`
-	Rx uint64 `json:"rx"`
-	Association bool `json:"association,omitempty"`
+	ID            string    `json:"id"`
+	Network       string    `json:"network"`
+	Source        string    `json:"source"`
+	Destination   string    `json:"destination"`
+	DestinationIP string    `json:"destinationIp,omitempty"`
+	Direction     string    `json:"direction"`
+	LastSeen      time.Time `json:"lastSeen"`
+	Hits          int64     `json:"hits"`
+	StartedAt     time.Time `json:"startedAt"`
+	Tx            uint64    `json:"tx"`
+	Rx            uint64    `json:"rx"`
+	Association   bool      `json:"association,omitempty"`
 }
 
 type BandwidthSample struct {
@@ -236,17 +237,17 @@ type StartRequest struct {
 
 type UsageHour struct {
 	At time.Time `json:"at"`
-	Tx uint64 `json:"tx"`
-	Rx uint64 `json:"rx"`
+	Tx uint64    `json:"tx"`
+	Rx uint64    `json:"rx"`
 }
 
 type UsageDay struct {
-	Hours []UsageHour `json:"hours,omitempty"`
-	Date     string `json:"date"`
-	Tx       uint64 `json:"tx"`
-	Rx       uint64 `json:"rx"`
-	DirectTx uint64 `json:"directTx"`
-	DirectRx uint64 `json:"directRx"`
-	ProxyTx  uint64 `json:"proxyTx"`
-	ProxyRx  uint64 `json:"proxyRx"`
+	Hours    []UsageHour `json:"hours,omitempty"`
+	Date     string      `json:"date"`
+	Tx       uint64      `json:"tx"`
+	Rx       uint64      `json:"rx"`
+	DirectTx uint64      `json:"directTx"`
+	DirectRx uint64      `json:"directRx"`
+	ProxyTx  uint64      `json:"proxyTx"`
+	ProxyRx  uint64      `json:"proxyRx"`
 }

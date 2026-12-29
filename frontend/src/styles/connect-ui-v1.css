@@ -313,3 +313,6 @@
 
 .period-chart .daily-bar { background:var(--traffic-rx); }
 .period-chart .daily-bar > div { background:var(--traffic-tx); }
+
+.connection-table .connection-close { display:inline-grid; place-items:center; min-height:24px; padding:3px; }
+.connection-table th:nth-child(6) { width:10%; }

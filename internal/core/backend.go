@@ -55,7 +55,7 @@ type Backend struct {
 
 	logs             []LogEntry
 	connections      map[string]*ActiveConnection
-	sessionAPI *sessionAPI
+	sessionAPI       *sessionAPI
 	latencyByID      map[string]LatencyResult
 	trafficCache     trafficSampleState
 	runningLocalPort int
@@ -499,6 +499,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 		b.opMu.Unlock()
 		return componentErr
 	}
+	coreEnv = append(coreEnv, plan.sessionAPI.engineEnv(protocolOf(nodeCopy))...)
 	if withTun && runtime.GOOS == "windows" {
 		if ifIndex, werr := windowsDefaultInterfaceIndex(); werr == nil && ifIndex > 0 {
 			coreEnv = append(coreEnv, fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))

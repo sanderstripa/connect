@@ -129,6 +129,7 @@ export interface ActiveConnection {
   network: string
   source: string
   destination: string
+  destinationIp?: string
   direction: string
   lastSeen: string
   hits: number

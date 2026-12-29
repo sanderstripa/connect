@@ -112,6 +112,7 @@ func (b *Backend) startSwitchedCore(ctx context.Context, plan proxyStartPlan, if
 		return err
 	}
 	env = append(env, componentEnv...)
+	env = append(env, plan.sessionAPI.engineEnv(protocolOf(plan.node))...)
 	env = append(env, fmt.Sprintf("SUDOKU_OUTBOUND_IFINDEX=%d", ifIndex), fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))
 	if err := b.coreProc.Start(plan.engineBinary, engineArgs(plan.node, plan.engineConfigPath, plan.localPort), env, plan.workDir, b.onCoreLog); err != nil {
 		return err
@@ -128,6 +129,9 @@ func (b *Backend) startSwitchedCore(ctx context.Context, plan proxyStartPlan, if
 	b.state.LastError = ""
 	b.trafficCache = trafficSampleState{coreTrafficFile: plan.trafficStatsFile}
 	b.sessionAPI = plan.sessionAPI
+	b.connections = map[string]*ActiveConnection{}
+	b.state.Connections = []ActiveConnection{}
+	b.state.ConnectionsError = ""
 	b.resetKernelLatencyLocked()
 	b.cfg.LastStartedNode = plan.node.ID
 	_ = b.store.Save(b.cfg)

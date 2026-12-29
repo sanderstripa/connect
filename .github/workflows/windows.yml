@@ -102,6 +102,12 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: ./scripts/build-installer.ps1 -SkipApp
+      - name: Verify Windows application update with live TUN and retained data
+        shell: pwsh
+        timeout-minutes: 18
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/test-windows-updater.ps1
       - name: Test protected application replacement and restart
         shell: pwsh
         env:
