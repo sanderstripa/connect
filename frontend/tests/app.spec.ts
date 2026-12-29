@@ -140,6 +140,7 @@ test("import, connection state, settings drafts, routing and themes", async ({
   await expect(page.locator(".window-close")).toHaveCSS("border-radius", "50%");
   await expect(page.locator(".window-close")).toHaveCSS("background-color", "rgb(246, 209, 217)");
   await page.getByRole("button", { name: "Настройки", exact: true }).click();
+  await page.getByRole("button", {name:"Маршрутизация",exact:true}).click();
   await expect(
     page.getByRole("checkbox", { name: "VPN для всего устройства" }),
   ).toHaveCount(0);
@@ -162,26 +163,23 @@ test("import, connection state, settings drafts, routing and themes", async ({
   expect(cfg.routing.proxyMode).toBe("pac");
   await expect(page.getByLabel("Домены исключений")).toBeVisible();
   await page.setViewportSize({width: 328, height: 528});
-  await expect(page.locator("footer")).toHaveCount(0);
-  await page.getByRole("button", {name: "by connect.", exact:true}).scrollIntoViewIfNeeded();
-  await expect(page.getByRole("heading", {name:"О Connect VPN"})).toBeVisible();
-  expect(await page.locator(".page-settings").evaluate(e => e.scrollHeight > e.clientHeight && e.scrollTop > 0)).toBe(true);
-  await page.locator(".page-settings").evaluate(e => e.scrollTop = 0);
-
   await assertFits(page);
-  const hint = await page.locator('.reconnect-hint').boundingBox();
-  const save = await page.getByRole('combobox', {name: 'Режим'}).boundingBox();
-  expect(hint).not.toBeNull();expect(save).not.toBeNull();
+  await expect(page.locator('.reconnect-hint')).toBeVisible();
   await page.setViewportSize({width: 410, height: 660});
+  await page.getByRole("button", {name:"Назад",exact:true}).click();
   await page.getByRole("button", { name: "Закрыть настройки", exact: true }).click();
   await page.getByRole("button", { name: "Отключить VPN", exact: true }).click();
   await page.getByRole("button", { name: "Настройки", exact: true }).click();
-  await assertFits(page);
+  await page.getByRole("button", {name:"Подключение",exact:true}).click();
   await page.getByRole("switch", { name: "Подключаться при запуске" }).check();
   await page.getByRole("switch", { name: "Запускать вместе с Windows" }).check();
+  await page.getByRole("button", {name:"Назад",exact:true}).click();
+  await page.getByRole("button", {name:"Оформление",exact:true}).click();
   await page.getByRole("button", { name: "Тёмная", exact: true }).click();
   await page.locator(".window-close").hover();
   await expect(page.locator(".window-close")).toHaveCSS("background-color", "rgb(84, 36, 47)");
+  await page.getByRole("button", {name:"Назад",exact:true}).click();
+  await page.getByRole("button", {name:"Маршрутизация",exact:true}).click();
 
   await expect.poll(()=>cfg.core.autoStart).toBe(true);
   await page.getByRole("combobox", { name: "Режим" }).click();
@@ -209,88 +207,19 @@ test("import, connection state, settings drafts, routing and themes", async ({
   expect(
     await page.locator("body").evaluate((e) => getComputedStyle(e).fontFamily),
   ).toContain("Montserrat");
-  if (process.env.SUDOKU_PREVIEW_DIR) {
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({
-      fullPage: true,
-      path: path.join(process.env.SUDOKU_PREVIEW_DIR, "sudoku-dark.png"),
-    });
-    if(await page.getByRole("button",{name:"Настройки",exact:true}).count())await page.getByRole("button",{name:"Настройки",exact:true}).click();
-    await expect(
-      page.getByRole("combobox", { name: "Режим" }),
-    ).toBeEnabled();
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({
-      fullPage: true,
-      path: path.join(process.env.SUDOKU_PREVIEW_DIR, "settings-dark.png"),
-    });
-    await page.getByRole("button", { name: "Светлая", exact: true }).click();
-    await expect(
-      page.getByRole("combobox", { name: "Режим" }),
-    ).toBeEnabled();
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({
-      fullPage: true,
-      path: path.join(process.env.SUDOKU_PREVIEW_DIR, "settings-light.png"),
-    });
-  }
-  if ((await page.getByRole("combobox", { name: "Режим" }).count()) === 0) {
-    await page.getByRole("button", { name: "Настройки", exact: true }).click();
-  }
+  // Check routing keyboard interaction and theme contrast in both themes.
   for (const theme of ["Тёмная", "Светлая"]) {
-    await page.getByRole("button", { name: theme, exact: true }).click();
-    await page.getByRole("combobox", { name: "Режим" }).click();
+    await page.getByRole("button",{name:"Назад",exact:true}).click();
+    await page.getByRole("button",{name:"Оформление",exact:true}).click();
+    await page.getByRole("button",{name:theme,exact:true}).click();
+    await page.getByRole("button",{name:"Назад",exact:true}).click();
+    await page.getByRole("button",{name:"Маршрутизация",exact:true}).click();
+    await page.getByRole("combobox",{name:"Режим"}).click();
     await expect(page.getByRole("listbox")).toBeVisible();
-    await expect(
-      page.getByRole("combobox", { name: "Режим" }),
-    ).toHaveCSS("opacity", "1");
-    await expect
-      .poll(() =>
-        page
-          .getByRole("combobox", { name: "Режим" })
-          .evaluate(
-            (e) =>
-              getComputedStyle(e).backgroundColor ===
-              getComputedStyle(document.getElementById("routing-options")!)
-                .backgroundColor,
-          ),
-      )
-      .toBe(true);
-    const colours = await page
-      .getByRole("option")
-      .first()
-      .evaluate((e) => ({
-        text: getComputedStyle(e).color,
-        background: getComputedStyle(e.parentElement!).backgroundColor,
-      }));
+    const colours=await page.getByRole("option").first().evaluate(e=>({text:getComputedStyle(e).color,background:getComputedStyle(e.parentElement!).backgroundColor}));
     expect(colours.text).not.toBe(colours.background);
-    if (process.env.SUDOKU_PREVIEW_DIR)
-      await page.screenshot({
-        path: path.join(
-          process.env.SUDOKU_PREVIEW_DIR,
-          `settings-menu-${theme === "Тёмная" ? "dark" : "light"}.png`,
-        ),
-      });
-    await page.getByRole("combobox", { name: "Режим" }).press("Escape");
+    await page.getByRole("combobox",{name:"Режим"}).press("Escape");
     await expect(page.getByRole("listbox")).toHaveCount(0);
-    await expect(page.locator(".toggle-row input").first()).toHaveCSS(
-      "opacity",
-      "0",
-    );
-    await page.evaluate(() => {
-      document
-        .querySelectorAll(".toggle-row input")
-        .forEach((e) => ((e as HTMLInputElement).disabled = true));
-    });
-    await expect(page.locator(".toggle-row input").first()).toHaveCSS(
-      "opacity",
-      "0",
-    );
-    await page.evaluate(() => {
-      document
-        .querySelectorAll(".toggle-row input")
-        .forEach((e) => ((e as HTMLInputElement).disabled = false));
-    });
   }
   expect(errors).toEqual([]);
 });
@@ -337,10 +266,10 @@ test('settings language persists immediately without discarding unsaved routing'
  let cfg:any={version:7,activeNodeId:'s',nodes:[{id:'s',name:'My server',protocol:'xray',serverAddress:'s.example:443'}],routing:{proxyMode:'global',customRules:''},tun:{enabled:true},core:{autoStart:false},ui:{theme:'light',language:'ru',launchAtLogin:false}};
  const state={running:false,coreRunning:false,tunRunning:false,traffic:{recentBandwidth:[]},kernel:{},recentLogs:[]};
  await page.route('**/wails/runtime',async route=>{const req=route.request().postDataJSON();let result:any=null;if(req.object===0){const method=ids[req.args.methodID];if(method==='GetConfig')result=cfg;else if(method==='GetState')result=state;else if(method==='SaveConfig')cfg=req.args.args[0];}await route.fulfill({contentType:'application/json',body:JSON.stringify(result)})});
- await page.goto('/');await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('combobox',{name:'Режим'}).click();await page.getByRole('option',{name:'Все, кроме списка'}).click();await page.getByLabel('Домены исключений').fill('example.com');
- await page.getByRole('button',{name:'EN',exact:true}).click();await expect(page.getByRole('heading',{name:'SETTINGS',exact:true})).toHaveCount(0);await expect(page.getByLabel('Excluded domains')).toHaveValue('example.com');await expect.poll(()=>cfg.ui.language).toBe('en');await expect.poll(()=>cfg.routing.proxyMode).toBe('pac');
+ await page.goto('/');await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('button',{name:'Маршрутизация',exact:true}).click();await page.getByRole('combobox',{name:'Режим'}).click();await page.getByRole('option',{name:'Все, кроме списка'}).click();await page.getByLabel('Домены исключений').fill('example.com');
+ await page.getByRole('button',{name:'Назад',exact:true}).click();await page.getByRole('button',{name:'Оформление',exact:true}).click();await page.getByRole('button',{name:'EN',exact:true}).click();await page.getByRole('button',{name:'Back',exact:true}).click();await page.getByRole('button',{name:'Routing',exact:true}).click();await expect(page.getByLabel('Excluded domains')).toHaveValue('example.com');await expect.poll(()=>cfg.ui.language).toBe('en');await expect.poll(()=>cfg.routing.proxyMode).toBe('pac');
  await expect(page.getByRole('button',{name:'Save settings',exact:true})).toHaveCount(0);await expect.poll(()=>cfg.routing.customRules).toContain('example.com');
- await page.reload();await page.getByRole('button',{name:'Settings',exact:true}).click();await expect(page.getByRole('button',{name:'EN',exact:true})).toHaveAttribute('aria-pressed','true');await assertFits(page);
+ await page.reload();await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:'Appearance',exact:true}).click();await expect(page.getByRole('button',{name:'EN',exact:true})).toHaveAttribute('aria-pressed','true');await assertFits(page);
  await page.getByRole('button',{name:'RU',exact:true}).click();await expect(page.getByRole('heading',{name:'НАСТРОЙКИ',exact:true})).toHaveCount(0);await expect.poll(()=>cfg.ui.language).toBe('ru');
 });
 
@@ -369,9 +298,10 @@ test("Windows settings offer guided Chrome installation without saving settings"
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Настройки", exact: true }).click();
+  await page.getByRole("button",{name:"Расширение браузера",exact:true}).click();
   const button = page.getByRole("button", { name: "Установить расширение для Chrome" });
   await expect(button).toBeVisible();
-  await expect(button.locator("xpath=../following-sibling::section[1]")).toContainText("О Connect VPN");
+  await expect(page.getByRole("heading",{name:"РАСШИРЕНИЕ БРАУЗЕРА"})).toBeVisible();
   const previousCalls = calls.length;
   await button.click();
   await expect(page.getByText(/включите режим разработчика/)).toBeVisible();

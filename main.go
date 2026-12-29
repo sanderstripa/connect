@@ -140,8 +140,8 @@ func main() {
 		Width:                  410,
 		Height:                 660,
 		MinWidth:               410,
-		MaxWidth:               410,
-		MaxHeight:              660,
+		MaxWidth:               780,
+		MaxHeight:              820,
 		DisableResize:          true,
 		MinHeight:              660,
 		URL:                    "/",
@@ -214,7 +214,7 @@ func main() {
 	configureApplicationMenu(app, mainWindow)
 
 	trayWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name: "tray-menu", Title: "Connect — меню", Width: 220, Height: 196, DisableResize: true,
+		Name: "tray-menu", Title: "Connect — меню", Width: 290, Height: 300, DisableResize: true,
 		URL: "/?tray=1", Frameless: true, Hidden: true, AlwaysOnTop: true,
 		ContentProtectionEnabled: false, BackgroundColour: backgroundColour,
 		Windows: application.WindowsWindow{DisableFramelessWindowDecorations: false, HiddenOnTaskbar: true},

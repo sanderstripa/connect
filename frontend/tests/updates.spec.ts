@@ -106,9 +106,14 @@ test('updates show installed versions, preview releases, per-component updates a
  await expect(refresh).toBeEnabled();
  await refresh.click();
  await expect(refresh).toBeEnabled();
- const pageFits=()=>page.locator('.page-updates').evaluate(el=>el.scrollHeight<=el.clientHeight&&el.scrollWidth<=el.clientWidth);
- expect(await pageFits()).toBe(true);
- await page.setViewportSize({width:360,height:660});expect(await pageFits()).toBe(true);
+ // The redesigned, two-line component list can scroll vertically in compact mode.
+ // Ensure it never clips horizontally, and every control remains reachable.
+ const pageFits=()=>page.locator('.page-updates').evaluate(el=>el.scrollWidth<=el.clientWidth);
+ for(const width of [410,360]){
+   await page.setViewportSize({width,height:660});expect(await pageFits()).toBe(true);
+   const preview=page.locator('.preview-row');await preview.scrollIntoViewIfNeeded();await expect(preview).toBeInViewport();
+   for(const row of await page.locator('.update-row').all()){await row.scrollIntoViewIfNeeded();await expect(row).toBeInViewport();}
+ }
  await page.setViewportSize({width:410,height:660});
  await app.getByRole('combobox').selectOption('v1.5.4');
  await app.getByRole('button',{name:'Обновить',exact:true}).click();

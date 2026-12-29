@@ -23,19 +23,17 @@ import {
   Moon,
   Monitor,
   Palette,
-  GitBranch,
-  Link2,
   ArrowDown,
   ArrowUp,
   ShieldCheck,
   Copy,
-  ScrollText,
-  Chrome,
+  Chrome, Maximize2, Minimize2, LayoutDashboard, Network, Route, ChartNoAxesColumn, Settings2, Globe, Plug, Puzzle, FileText,
 } from "lucide-vue-next";
 import { backendApi as api } from "./api";
-import type { AppConfig, RuntimeState } from "./types";
+import type { AppConfig, RuntimeState, UsageDay } from "./types";
 import ModeSelect from "./ModeSelect.vue";
 import UpdatesPanel from "./UpdatesPanel.vue";
+import MonitorPanel from "./components/MonitorPanel.vue";
 import { useTransientError } from "./composables/useTransientError";
 const appVersion = ref("…");
 const hoveredWindowControl = ref("");
@@ -49,7 +47,9 @@ async function hideToTray() {
     await flushSettings();
     importing.value = false;
     browserHandoff.value = false;
+    closeAllConfirm.value = false;
     page.value = "home";
+    section.value = "menu";
     await nextTick();
     await Window.Hide();
   } finally {
@@ -60,7 +60,89 @@ const openConnect = () => Browser.OpenURL("https://connect.sanderstripa.com/");
 const draft = ref<AppConfig>();
 const config = ref<AppConfig>(),
   state = ref<RuntimeState>();
-const page = ref<"home" | "settings" | "servers" | "logs" | "updates">("home");
+type Page = "home" | "settings" | "servers" | "logs" | "updates" | "connections" | "statistics";
+type Section = "menu" | "appearance" | "connection" | "routing" | "protocols" | "browser" | "diagnostics";
+const page = ref<Page>("home");
+const section = ref<Section>("menu");
+const expanded = ref(false), resizing = ref(false);
+const usage = ref<UsageDay[]>([]);
+const usageAvailable = ref(false);
+let usageReadAt = 0;
+async function readUsage() {
+  if (Date.now() - usageReadAt < 5000) return;
+  usageReadAt = Date.now();
+  try { const days = await api.getUsageHistory(7); if (Array.isArray(days)) { usage.value = days; usageAvailable.value = true; } }
+  catch { usageAvailable.value = false; }
+}
+async function switchMode() {
+  if (resizing.value) return;
+  resizing.value = true;
+  try {
+    await flushSettings();
+    const next = !expanded.value;
+    const screen = await Window.GetScreen();
+    const width = next ? Math.max(410, Math.min(780, screen?.WorkArea?.Width || 780)) : 410;
+    const height = next ? Math.max(660, Math.min(820, screen?.WorkArea?.Height || 820)) : 660;
+    await Window.SetSize(width, height);
+    expanded.value = next;
+    if (next) { void readUsage(); await Window.Center(); }
+    else if (page.value === "connections" || page.value === "statistics") page.value = "home";
+  } catch (e) { showError(errorMessage(e)); }
+  finally { resizing.value = false; }
+}
+const t = (ru:string,en:string) => language.value === "en" ? en : ru;
+const settingItems = computed(() => [
+  {id:"appearance", icon:Palette, title:t("Оформление","Appearance"), sub:t("Тема и язык","Theme and language")},
+  {id:"connection", icon:Plug, title:t("Подключение","Connection"), sub:t("Автозапуск, поведение VPN","Startup, VPN behaviour")},
+  {id:"routing", icon:Route, title:t("Маршрутизация","Routing"), sub:t("Режим работы и исключения","Mode and exclusions")},
+  {id:"protocols", icon:Globe, title:t("Протоколы и компоненты","Protocols and components"), sub:"Xray, AmneziaWG, TSudoku"},
+  {id:"browser", icon:Puzzle, title:t("Расширение браузера","Browser extension"), sub:"Chrome"},
+  {id:"updates", icon:RefreshCw, title:t("Обновления","Updates"), sub:t("Приложение и сетевые компоненты","App and network components")},
+  {id:"diagnostics", icon:FileText, title:t("Диагностика","Diagnostics"), sub:t("Журнал и проверка сети","Log and network check")},
+].filter(item=>item.id!=="browser" || canInstallChrome));
+const navItems = computed(() => [
+  {id:"home",icon:LayoutDashboard,label:t("Обзор","Overview")},
+  {id:"connections",icon:Network,label:t("Соединения","Connections")},
+  {id:"routing",icon:Route,label:t("Маршрутизация","Routing")},
+  {id:"statistics",icon:ChartNoAxesColumn,label:t("Статистика","Statistics")},
+  {id:"logs",icon:FileText,label:t("Журнал","Log")},
+  {id:"settings",icon:Settings2,label:t("Настройки","Settings")},
+]);
+const navActive = computed(() => page.value === "servers" ? "connections" : page.value === "updates" ? "settings" : page.value === "settings" && section.value === "routing" && routingNav.value ? "routing" : page.value);
+const routingNav = ref(false);
+async function navigate(id:string) {
+  await flushSettings();
+  routingNav.value = id === "routing";
+  if (id === "settings" || id === "routing") { await openSettings(); if (id === "routing") section.value = "routing"; }
+  else { page.value = id as Page; if (id === "home" || id === "statistics") void readUsage(); }
+}
+async function openSection(id:string) {
+  await flushSettings();
+  if (id === "updates") page.value = "updates";
+  else { section.value = id as Section; await nextTick(); document.querySelector("main")?.scrollTo(0,0); }
+}
+async function backSettings() { await flushSettings(); if (section.value !== "menu") { section.value = "menu"; routingNav.value = false; } else page.value = "home"; }
+const networkResult = ref("");
+const closeAllConfirm = ref(false);
+async function checkNetwork() {
+  await action(async () => {
+    networkResult.value = "";
+    await reload();
+    const parts = [t("TUN","TUN")+": "+(state.value?.tunRunning ? t("активен","active") : t("не активен","inactive")), "MTU: "+(config.value?.tun.mtu || "—")];
+    if (state.value?.routeSetupError) parts.push(t("Ошибка маршрута","Route error")+": "+state.value.routeSetupError);
+    if (active.value) {
+      const probe = await api.probeNode(active.value.id);
+      if (probe) parts.push(probe.connectOk ? t("Проверка сервера","Server probe")+": "+probe.latencyMs+" ms" : (probe.error || t("Сервер недоступен","Server unavailable")));
+    }
+    networkResult.value = parts.join(" · ");
+  });
+}
+async function closeConnections() {
+  if (!running.value) return;
+  if (!closeAllConfirm.value) { closeAllConfirm.value = true; return; }
+  closeAllConfirm.value = false;
+  await action(async()=>{ await api.closeAllConnections(); await reload(); });
+}
 const removeTrayHide = Events.On("main:hide-to-tray", hideToTray);
 const browserHandoff = ref(false);
 const removeNavigation = Events.On("main:navigate", async (event) => {
@@ -181,7 +263,7 @@ const healthy = computed(
     (!config.value?.tun.enabled || state.value?.tunRunning) &&
     !state.value?.routeSetupError,
 );
-const sample = computed(() => state.value?.traffic.recentBandwidth?.at(-1));
+const sample = computed(() => state.value?.traffic?.recentBandwidth?.at(-1));
 let timer: ReturnType<typeof setInterval> | undefined;
 let polling = false;
 const media = matchMedia("(prefers-color-scheme: dark)");
@@ -216,6 +298,7 @@ async function reload() {
   [config.value, state.value] = await Promise.all([api.getConfig(), api.getState()]);
 }
 async function toggle() {
+  await flushSettings();
   await action(async () => {
     if (running.value) await api.stopProxy();
     else {
@@ -263,6 +346,7 @@ async function readConnectionFile(event: Event) {
   catch { showError(language.value === 'en' ? 'Cannot read configuration' : 'Не удалось прочитать конфигурацию'); }
 }
 async function select(id: string) {
+  await flushSettings();
   await action(async () => {
     await api.switchNode(id);
     await reload();
@@ -317,8 +401,9 @@ async function openSettings() {
   const c = config.value;
   if (!c) return;
   draft.value = JSON.parse(JSON.stringify(c));
+  section.value = "menu";
   split.value = c.routing.proxyMode === "pac";
-  domains.value = c.routing.customRules
+  domains.value = (c.routing.customRules || "")
     .split("\n")
     .filter((s) => s.startsWith("DOMAIN-SUFFIX,"))
     .map((s) => s.split(",")[1])
@@ -459,6 +544,7 @@ onMounted(async () => {
     polling = true;
     try {
       state.value = await api.getState();
+      if (expanded.value) void readUsage();
       trackError("poll", "");
     } catch {
       trackError("poll", tr("Нет связи с VPN-службой"));
@@ -478,10 +564,11 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ expanded }">
     <header class="titlebar">
       <span class="wordmark">CONNECT<span class="wordmark-dot">.</span></span>
       <div class="window-actions">
+        <button class="window-expand" :aria-label="expanded ? t('Компактный режим','Compact mode') : t('Расширенный режим','Expanded mode')" :disabled="resizing" @click="switchMode"><Minimize2 v-if="expanded" :size="16"/><Maximize2 v-else :size="16"/></button>
         <button class="window-minimize" :class="{ 'pointer-hover': hoveredWindowControl === 'minimize' }" @pointermove="hoveredWindowControl = 'minimize'" @pointerleave="resetWindowControls" :aria-label="tr('Свернуть')" @click="Window.Minimise()">
           <Minus :size="16" :stroke-width="1.25" /></button
         ><button class="window-close" :class="{ 'pointer-hover': hoveredWindowControl === 'close' }" @pointermove="hoveredWindowControl = 'close'" @pointerleave="resetWindowControls" :aria-label="tr('Скрыть в трей')" @click="hideToTray">
@@ -491,18 +578,28 @@ onBeforeUnmount(() => {
     </header>
     <div v-if="loading" class="loading"> {{ tr("Загрузка…") }} </div>
     <template v-else>
-      <nav v-if="page === 'home' || page === 'settings'" class="settings-toggle-row" aria-label="Settings panel">
-        <button class="icon-button settings-toggle" :class="{ 'is-open': page === 'settings' }"
-          :aria-label="page === 'settings' ? tr('Закрыть настройки') : tr('Настройки')"
-          :aria-expanded="page === 'settings'" aria-controls="main-view"
-          @click="page === 'settings' ? page = 'home' : openSettings()">
+      <nav v-if="!expanded && page === 'home'" class="settings-toggle-row" aria-label="Settings panel">
+        <button class="icon-button settings-toggle"
+          :aria-label="tr('Настройки')"
+          aria-expanded="false" aria-controls="main-view"
+          @click="openSettings()">
           <ChevronDown :size="20" :stroke-width="1.5" />
         </button>
       </nav>
+      <div class="mode-body">
+      <aside v-if="expanded" class="expanded-sidebar">
+        <nav><button v-for="item in navItems" :key="item.id" :class="{selected:navActive===item.id}" :aria-current="navActive===item.id?'page':undefined" @click="navigate(item.id)"><component :is="item.icon" :size="17" :stroke-width="1.5"/>{{item.label}}</button></nav>
+        <div class="sidebar-status"><span><i class="status-dot" :class="{online:healthy}"/> {{ healthy ? tr('Соединение активно') : running ? tr('Проверка соединения') : tr('Вы отключены') }}</span><small>{{active?.name || '—'}}</small></div>
+      </aside>
       <div id="main-view" class="view-stack">
        <Transition name="view" :css="!closingToTray">
         <main :key="page" :class="'page-' + page">
-      <template v-if="page === 'home'">
+      <div v-if="expanded" class="expanded-heading">
+        <div><h1>{{page==='settings' && section!=='menu' ? settingItems.find(i=>i.id===section)?.title : page==='updates' ? t('Обновления','Updates') : navItems.find(i=>i.id===navActive)?.label}}</h1><p>{{page==='home'?t('Мониторинг подключения','Connection monitoring'):'Connect VPN'}}</p></div>
+        <button class="primary" :disabled="busy || (!active && !running)" @click="toggle"><Power :size="16"/>{{running?t('Отключить','Disconnect'):t('Подключить','Connect')}}</button>
+      </div>
+      <MonitorPanel v-if="expanded && ['home','connections','statistics'].includes(page)" :page="page" :state="state" :active="active" :days="usage" :usage-available="usageAvailable" :language="language" :busy="busy" @connections="navigate('connections')" @servers="navigate('servers')" @close-all="closeConnections" />
+      <template v-else-if="page === 'home'">
         <section class="connection">
           <div class="status">
             <span class="status-dot" :class="{ online: healthy }" />{{
@@ -538,7 +635,7 @@ onBeforeUnmount(() => {
         <button v-else class="server-card" @click="importing = true">
           <Plus :size="22" /><span class="server-details"
             ><strong> {{ tr("Добавить соединение") }} </strong
-            ><small>Xray · AmneziaWG</small></span
+            ><small>Xray · AmneziaWG · TSudoku</small></span
           ><ChevronRight :size="17" />
         </button>
         <div class="traffic">
@@ -564,7 +661,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <template v-else>
-        <div v-if="page !== 'settings' && page !== 'updates'" class="page-heading">
+        <div v-if="page !== 'settings' && page !== 'updates' && !expanded" class="page-heading">
           <button class="icon-button" :aria-label="tr('Назад')" @click="page = page === 'logs' ? 'settings' : 'home'">
             <ArrowLeft :size="18" />
           </button>
@@ -576,13 +673,21 @@ onBeforeUnmount(() => {
             }}
           </h1>
         </div>
-        <UpdatesPanel v-if="page === 'updates'" :language="language" :running="running" @back="page = 'settings'" />
+        <UpdatesPanel v-if="page === 'updates'" :language="language" :running="running" :expanded="expanded" @back="openSettings()" />
         <template v-if="page === 'settings' && draft">
-          <section class="settings-section settings-appearance">
-            <div class="appearance-heading"><h2><Palette :size="17" /> {{ tr("ВНЕШНИЙ ВИД") }} </h2>
-              <div class="language-picker" role="group" :aria-label="language === 'ru' ? 'Язык интерфейса' : 'Interface language'">
-                <button v-for="code in ['ru','en']" :key="code" :aria-pressed="language === code" :disabled="busy" @click="language !== code && toggleLanguage()">{{code.toUpperCase()}}</button>
-              </div>
+          <div v-if="!expanded || section!=='menu' && !routingNav" class="page-heading settings-heading">
+            <button class="icon-button" :aria-label="section==='menu' ? tr('Закрыть настройки') : tr('Назад')" :aria-expanded="section==='menu' ? true : undefined" @click="backSettings"><ArrowLeft :size="18"/></button>
+            <h1 v-if="!expanded">{{section==='menu'?tr('НАСТРОЙКИ'):settingItems.find(i=>i.id===section)?.title.toUpperCase()}}</h1>
+            <span v-else>{{t('Все настройки','All settings')}}</span>
+          </div>
+          <div v-if="section==='menu'" class="settings-menu">
+            <button v-for="item in settingItems" :key="item.id" class="settings-item" :aria-label="item.id==='updates'?t('Обновление','Updates'):item.title" @click="openSection(item.id)">
+              <component :is="item.icon" :size="17" :stroke-width="1.5"/><span><strong>{{item.title}}</strong><small>{{item.sub}}</small></span><ChevronRight :size="15" :stroke-width="1.5"/>
+            </button>
+            <button class="connect-link" @click="openConnect" :title="'Connect VPN '+appVersion+' · Sander Stripa'">by connect.</button>
+          </div>
+          <section v-if="section==='appearance'" class="settings-section settings-appearance">
+            <div class="appearance-heading"><h2>{{ t("ТЕМА ПРИЛОЖЕНИЯ","APP THEME") }}</h2>
             </div>
             <div class="theme-picker">
               <button
@@ -600,9 +705,12 @@ onBeforeUnmount(() => {
                 <component :is="t.icon" :size="13" />{{ t.label }}
               </button>
             </div>
+            <div class="language-row"><span>{{t('Язык','Language')}}</span>              <div class="language-picker" role="group" :aria-label="language === 'ru' ? 'Язык интерфейса' : 'Interface language'">
+                <button v-for="code in ['ru','en']" :key="code" :aria-pressed="language === code" :disabled="busy" @click="language !== code && toggleLanguage()">{{code.toUpperCase()}}</button>
+              </div>
+</div>
           </section>
-          <section class="settings-section">
-            <h2><Link2 :size="17" /> {{ tr("ПОДКЛЮЧЕНИЕ") }} </h2>
+          <section v-if="section==='connection'" class="settings-section">
             <fieldset :disabled="busy">
               <label class="toggle-row"
                 > {{ tr("Запускать вместе с Windows") }} <input
@@ -617,8 +725,7 @@ onBeforeUnmount(() => {
               /></label>
             </fieldset>
           </section>
-          <section class="settings-section">
-            <h2><GitBranch :size="17" /> {{ tr("РАЗДЕЛЬНОЕ ТУННЕЛИРОВАНИЕ") }} </h2><p v-if="selectedProtocol === 'amneziawg'" class="hint">{{ language === 'en' ? 'For AmneziaWG, select All traffic.' : 'Для AmneziaWG выберите Весь трафик.' }}</p>
+          <section v-if="section==='routing'" class="settings-section"><p v-if="selectedProtocol === 'amneziawg'" class="hint">{{ language === 'en' ? 'For AmneziaWG, select All traffic.' : 'Для AmneziaWG выберите Весь трафик.' }}</p>
             <fieldset :disabled="busy">
               <label class="field-label" for="routing"> {{ tr("Режим") }} </label
               ><ModeSelect v-model="split" :disabled="busy" :language="language" /><textarea
@@ -631,8 +738,13 @@ onBeforeUnmount(() => {
               <p v-if="split" class="hint"> {{ tr("Один домен на строку. Включая поддомены.") }} </p>
             </fieldset>
           </section>
-          <p v-if="running" class="hint reconnect-hint"> {{ tr("Настройки подключения применятся с переподключением.") }} </p>
-          <section v-if="canInstallChrome" class="settings-section">
+          <div v-if="expanded && section==='routing'" class="routing-rules">
+            <h2>{{t('ПРАВИЛА','RULES')}}</h2><div>{{t('Системные исключения','System exceptions')}}<span>{{t('Напрямую','Direct')}}</span></div>
+            <div v-if="split">{{t('Домены исключений','Excluded domains')}}<span>{{t('Напрямую','Direct')}}</span></div>
+            <div>{{t('Остальной трафик','Other traffic')}}<span>{{t('Через VPN','Via VPN')}}</span></div>
+          </div>
+          <p v-if="running && section==='routing'" class="hint reconnect-hint"> {{ tr("Настройки подключения применятся с переподключением.") }} </p>
+          <section v-if="section==='browser' && canInstallChrome" class="settings-section">
             <button class="text-row" :disabled="busy" @click="prepareChromeExtension">
               <Chrome :size="16" />
               {{ language === 'en' ? 'Install Chrome extension' : 'Установить расширение для Chrome' }}
@@ -644,20 +756,21 @@ onBeforeUnmount(() => {
                 : 'В Chrome включите режим разработчика, нажмите «Загрузить распакованное расширение» и вставьте скопированный путь. Если расширение уже загружено из этой папки, нажмите «Обновить».' }}
             </p>
           </section>
-          <section class="settings-section about-connect">
-            <h2>{{ language === 'en' ? 'About Connect VPN' : 'О Connect VPN' }}</h2>
-            <p>{{ language === 'en' ? 'Version' : 'Версия' }} <span>{{ appVersion }}</span></p>
-            <p>{{ language === 'en' ? 'Developer' : 'Разработчик' }} <span>Sander Stripa</span></p>
-          <div class="settings-links"><button class="text-row" @click="page = 'updates'"><RefreshCw :size="16" />{{ language === 'en' ? 'Updates' : 'Обновление' }}<ChevronRight :size="15" /></button><button class="text-row" :aria-label="tr('Журнал подключения')" @click="page = 'logs'">
-            <ScrollText :size="16" /> {{ language === 'en' ? 'Log' : 'Журнал' }} <ChevronRight
-              :size="15"
-            />
-          </button></div>
-            <button class="connect-link" @click="openConnect">by connect.</button>
+          <section v-if="section==='protocols'" class="settings-section">
+            <div class="component-line"><strong>Xray</strong><small>VLESS, VMess, Trojan</small></div>
+            <div class="component-line"><strong>AmneziaWG</strong><small>WireGuard (.conf)</small></div>
+            <div class="component-line"><strong>TSudoku</strong><small>2.0</small></div>
+            <button class="secondary wide" @click="openSection('updates')">{{t('Управление обновлениями','Manage updates')}}</button>
+          </section>
+          <section v-if="section==='diagnostics'" class="settings-section">
+            <button class="primary wide" :disabled="busy" @click="checkNetwork">{{t('Проверить сеть','Check network')}}</button>
+            <p v-if="networkResult" class="hint" role="status">{{networkResult}}</p>
+            <button class="secondary wide" :aria-label="tr('Журнал подключения')" @click="navigate('logs')">{{t('Журнал событий','Event log')}}</button>
+            <div class="component-line"><strong>Connect VPN {{appVersion}}</strong><small>Sander Stripa</small></div>
           </section>
         </template>
         <template v-if="page === 'servers'"
-          ><div class="server-list">
+          ><button v-if="expanded" class="secondary wide" @click="navigate('connections')"><ArrowLeft :size="15"/>{{t('Активные соединения','Active connections')}}</button><div class="server-list">
             <div v-for="n in config?.nodes" :key="n.id" class="node-row">
               <button
                 class="node-select"
@@ -704,7 +817,7 @@ onBeforeUnmount(() => {
             <Plus :size="16" /> {{ tr("Добавить соединение") }} </button></template
         >
         <template v-if="page === 'logs'"
-          ><p class="hint">
+          ><button v-if="expanded" class="secondary wide" :disabled="busy" @click="checkNetwork">{{t('Проверить сеть','Check network')}}</button><p v-if="networkResult" class="hint">{{networkResult}}</p><p class="hint">
             Последние события VPN-службы. Журнал может содержать адреса
             серверов.
           </p>
@@ -732,7 +845,9 @@ onBeforeUnmount(() => {
         </main>
        </Transition>
       </div>
+      </div>
     </template>
+    <div v-if="closeAllConfirm" class="modal-backdrop" @click.self="closeAllConfirm=false"><section class="import-modal" role="dialog" aria-modal="true"><p>{{t('Закрыть соединения? VPN будет переподключён.','Close connections? VPN will reconnect.')}}</p><div class="handoff-actions"><button class="secondary" @click="closeAllConfirm=false">{{tr('Отмена')}}</button><button class="primary" @click="closeConnections">{{t('Закрыть все','Close all')}}</button></div></section></div>
     <div v-if="message" class="toast" role="status">{{ tr(message) }}</div>
     <div v-if="browserHandoff" class="modal-backdrop" @click.self="browserHandoff = false">
       <section class="import-modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title"

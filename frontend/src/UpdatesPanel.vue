@@ -15,7 +15,7 @@ import { useTransientError } from './composables/useTransientError';
 import { compareVersion,sameVersion,displayVersion } from './updateVersions';
 import { Call,Browser } from '@wailsio/runtime';
 const {error:problem,show:showProblem,dismiss:dismissProblem,track}=useTransientError();
-const props=defineProps<{language:string;running:boolean}>();
+const props=defineProps<{language:string;running:boolean;expanded?:boolean}>();
 const emit=defineEmits<{back:[]}>();
 const text=(ru:string,en:string)=>props.language==='en'?en:ru;
 const ids=['app','xray','geo','amneziawg','tsudoku'];
@@ -169,7 +169,7 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
   <section class="updates-panel">
     <div class="page-heading updates-heading">
       <button class="icon-button" :aria-label="text('Назад','Back')" @click="emit('back')"><ArrowLeft :size="18"/></button>
-      <h1>{{text('ОБНОВЛЕНИЯ','UPDATES')}}</h1>
+      <h1 v-if="!expanded">{{text('ОБНОВЛЕНИЯ','UPDATES')}}</h1><span v-else>{{text('Все настройки','All settings')}}</span>
     </div>
     <section class="update-summary" :aria-label="text('Состояние обновлений','Update status')">
       <div class="summary-icon" :class="summaryState" aria-hidden="true">
@@ -183,7 +183,7 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
       <button class="release-notes" @click="showReleaseNotes">{{text('Что нового','What’s new')}}</button>
       <button class="primary check-all" :disabled="blocked" :aria-busy="working==='all'" @click="checkAll()">{{working==='all'?text('Проверка…','Checking…'):text('Проверить обновления','Check for updates')}}</button>
     </section>
-    <div class="toggle-row preview-row"><span id="preview-label">{{text('Предварительные выпуски','Pre-release versions')}}</span><label class="preview-switch"><input type="checkbox" role="switch" aria-labelledby="preview-label" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch" aria-hidden="true"/></label></div>
+    <h2 class="installed-title">{{text('УСТАНОВЛЕННЫЕ КОМПОНЕНТЫ','INSTALLED COMPONENTS')}}</h2>
     <article v-for="id in ids" :key="id" class="update-row" :aria-label="name(id)">
       <h2>{{name(id)}}</h2>
       <span class="ui-select-field version-field" :title="versionLabel(id)">
@@ -196,6 +196,7 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
       </span>
       <button class="row-action" :class="[primary(id)?'primary':'secondary',{'current-version':!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id}]" :disabled="!canAct(id)" @click="act(id)">{{actionLabel(id)}}</button>
     </article>
+    <div class="toggle-row preview-row"><span id="preview-label">{{text('Предварительные выпуски','Pre-release versions')}}</span><label class="preview-switch"><input type="checkbox" role="switch" aria-labelledby="preview-label" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch" aria-hidden="true"/></label></div>
     <p v-if="notice" class="hint update-notice" role="status">{{notice}}</p>
     <p v-if="problem" class="notice error" role="alert"><span class="notice-symbol" aria-hidden="true">!</span><span>{{problem}}</span></p>
   </section>
@@ -234,4 +235,19 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
 .update-row .row-action.current-version{white-space:normal;line-height:1.15}
 .update-notice{margin:12px 0;line-height:1.55}
 @media(max-width:380px){.summary-meta{font-size:9px}.update-summary h2{font-size:14px}.update-row{grid-template-columns:minmax(0,.92fr) minmax(0,1.3fr) 78px;gap:6px}.update-row h2{font-size:10px}.version-value{font-size:10px}.update-row .row-action{font-size:9px}}
+
+.installed-title{font-size:10px;font-weight:500;letter-spacing:1px;color:var(--muted);margin:14px 0 8px}
+.update-summary{display:grid;grid-template-columns:32px 1fr;column-gap:12px;text-align:left;align-items:center;padding:15px;gap:7px 12px}
+.summary-icon{grid-row:1/3;margin:0}
+.update-summary h2{margin:0;font-size:14px}
+.summary-meta{grid-column:2;white-space:normal}
+.release-notes{grid-column:2;margin:0 0 6px;text-align:left}
+.update-summary .check-all{grid-column:1/-1;background:transparent;color:var(--text);border-color:var(--line)}
+.update-row{grid-template-columns:minmax(0,1fr) 100px;grid-template-rows:auto auto;gap:3px 12px;padding:6px 0;min-height:60px}
+.update-row h2{grid-column:1;grid-row:1;white-space:normal}
+.version-field{grid-row:2;grid-column:1;max-width:230px}
+.updates-panel .version-field .ui-select{height:28px;min-height:28px}
+.version-field .version-value{line-height:28px}
+.update-row .row-action{grid-column:2;grid-row:1/3}
+.preview-row{padding-top:10px}
 </style>

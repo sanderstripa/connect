@@ -30,6 +30,7 @@ test('closing to tray returns each section to home and keeps live VPN and pendin
   await page.goto('/');
   await home();
   await settings();
+  await page.getByRole('button',{name:'Маршрутизация',exact:true}).click();
   await page.locator('main textarea').fill('loopback.test');
   await close();
   await home();
@@ -39,6 +40,7 @@ test('closing to tray returns each section to home and keeps live VPN and pendin
   await emit('main:hide-to-tray');
   await home();
   await settings();
+  await page.getByRole('button',{name:'Диагностика',exact:true}).click();
   await page.getByRole('button',{name:'Журнал подключения',exact:true}).click();
   await close();
   await home();
