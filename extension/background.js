@@ -53,6 +53,26 @@ async function connectNode(nodeId,confirmed=false){
   throw e;
  }
 }
+async function syncRouting(){
+  const local=await chrome.storage.local.get(['bypassDomains','routingSyncBaseline','routingSyncGeneration']);
+  if(!snapshot.routingSyncEnabled){
+    // If desktop is offline the baseline is retained; no destructive write.
+    if(snapshot.routingSyncAvailable && snapshot.routingSyncEnabled===false) {
+      // The native host reports the opt-in flag; never clear bypassDomains.
+      await chrome.storage.local.remove('routingSyncBaseline');
+    }
+    return;
+  }
+  const current=local.bypassDomains||[], baseline=local.routingSyncBaseline;
+  const reply=await request('sync-routing',{routingSync:{domains:current,baseline:baseline||[],generation:local.routingSyncGeneration||0,hasBaseline:Array.isArray(baseline)&&Array.isArray(local.bypassDomains)&&local.routingSyncGeneration===snapshot.routingSyncGeneration}});
+  if(!reply.routingSyncEnabled)return;
+  const merged=normalizeDomains((reply.routingDomains||[]).join('\n'));
+  await chrome.storage.local.set({bypassDomains:merged,routingSyncBaseline:merged,routingSyncGeneration:reply.routingSyncGeneration});
+  const {desired}=await chrome.storage.session.get('desired');
+  if(desired && JSON.stringify(current)!==JSON.stringify(merged)){
+    try{await setProxy()}catch(e){await chrome.storage.local.set({bypassDomains:current});await chrome.storage.local.remove("routingSyncBaseline");throw e;}
+  }
+}
 async function dispatch(m){
  await initialized;if(releaseInFlight)await releaseInFlight;const epoch=lifecycleEpoch;
  if(closing)return {...snapshot,ok:true,desired:false};
@@ -89,6 +109,7 @@ async function dispatch(m){
    await chrome.storage.local.set({bypassDomains});
    const {desired}=await chrome.storage.session.get('desired');
    if(desired){try{await setProxy()}catch(e){await chrome.storage.local.set({bypassDomains:previous.bypassDomains||[]});throw e;}}
+   await request('status');await syncRouting();
   }else if(m.action==='activate'){
    await request('status');
    if(!snapshot.nodes.some(n=>n.id===m.nodeId))throw new Error('Соединение не найдено.');
@@ -107,7 +128,7 @@ async function dispatch(m){
    await request('delete',{nodeId:m.nodeId});
    const {defaultNodeId}=await chrome.storage.local.get('defaultNodeId');if(defaultNodeId===m.nodeId)await chrome.storage.local.remove(['defaultNodeId']);
   }else if(m.action==='status'){
-   await request('status');const saved=await chrome.storage.session.get(['desired','desiredNodeId']);
+   await request('status');await syncRouting();const saved=await chrome.storage.session.get(['desired','desiredNodeId']);
    if(saved.desired&&!snapshot.connected&&!snapshot.desktopRunning){
     if(saved.desiredNodeId&&!snapshot.nodes.some(n=>n.id===saved.desiredNodeId))await disconnect();
     else{await setProxy();if(saved.desiredNodeId&&snapshot.activeNodeId!==saved.desiredNodeId)await request('select',{nodeId:saved.desiredNodeId});await request('connect');}
@@ -231,7 +252,7 @@ async function endBrowserSession(){
 chrome.windows.onRemoved.addListener(()=>endBrowserSession().catch(console.error));
 chrome.windows.onCreated.addListener(w=>{if(['normal','popup'].includes(w.type))closing=false;});
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{if(sender.id!==chrome.runtime.id)return;queue=queue.catch(()=>{}).then(()=>dispatch(m));queue.then(respond,e=>respond({ok:false,error:e.message,connected:false}));return true;});
-chrome.alarms.onAlarm.addListener(()=>{queue=queue.catch(()=>{}).then(async()=>{await initialized;await endBrowserSession();await checkPendingAppUpdate();const {desired}=await chrome.storage.session.get('desired');if(desired&&!closing)await dispatch({action:'status'});else await ensureUpdatePeer();});});
+chrome.alarms.onAlarm.addListener(()=>{queue=queue.catch(()=>{}).then(async()=>{await initialized;await endBrowserSession();await checkPendingAppUpdate();const {desired}=await chrome.storage.session.get('desired');if(!closing)await dispatch({action:'status'});else await ensureUpdatePeer();});});
 chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create('connect-health',{periodInMinutes:0.5});void initialized.then(checkPendingAppUpdate).then(ensureUpdatePeer).catch(console.error);});
 chrome.runtime.onStartup.addListener(()=>{queue=queue.catch(()=>{}).then(async()=>{await initialized;await publish();await ensureUpdatePeer();});});
 chrome.proxy.onProxyError.addListener(()=>{chrome.storage.session.get('desired').then(({desired})=>{if(desired&&!closing){snapshot.connected=false;publish('Прокси недоступен. Трафик остаётся заблокированным.');}});});

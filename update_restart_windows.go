@@ -113,34 +113,9 @@ func launchUpdatedApplicationWithHelper(executable, helperExecutable string, uiT
 		return err
 	}
 	token := hex.EncodeToString(secret)
-	app, err := windows.UTF16PtrFromString(executable)
+	process, err := createSuspendedUserProcess(executable, uiToken, []string{executable, "--resume-helper", token})
 	if err != nil {
 		return err
-	}
-	command, err := windows.UTF16FromString(windows.ComposeCommandLine([]string{executable, "--resume-helper", token}))
-	if err != nil {
-		return err
-	}
-	dir, err := windows.UTF16PtrFromString(filepath.Dir(executable))
-	if err != nil {
-		return err
-	}
-	desktop, _ := windows.UTF16PtrFromString(`winsta0\default`)
-	var env *uint16
-	if err = windows.CreateEnvironmentBlock(&env, uiToken, false); err != nil {
-		return err
-	}
-	defer windows.DestroyEnvironmentBlock(env)
-	startup := windows.StartupInfo{Cb: uint32(unsafe.Sizeof(windows.StartupInfo{})), Desktop: desktop}
-	var process windows.ProcessInformation
-	create := windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateProcessWithTokenW")
-	if err = create.Find(); err != nil {
-		return err
-	}
-	result, _, callErr := create.Call(uintptr(uiToken), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&command[0])),
-		uintptr(windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT), uintptr(unsafe.Pointer(env)), uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(&startup)), uintptr(unsafe.Pointer(&process)))
-	if result == 0 {
-		return fmt.Errorf("restart user interface with original token: %w", callErr)
 	}
 	defer windows.CloseHandle(process.Process)
 	defer windows.CloseHandle(process.Thread)
@@ -242,4 +217,75 @@ func updatedWindowVisible(pid uint32) bool {
 	updateWindowFound.Store(false)
 	updateWindowEnum.Call(updateWindowCallback, uintptr(pid))
 	return updateWindowFound.Load()
+}
+
+// Create the replacement under the exact original user's primary token.
+// CreateProcessWithTokenW can fail for a filtered interactive token; use
+// CreateProcessAsUserW with that same token as an independent alternative.
+// Neither path substitutes the elevated updater token.
+func createSuspendedUserProcess(executable string, uiToken windows.Token, args []string) (windows.ProcessInformation, error) {
+	var process windows.ProcessInformation
+	app, err := windows.UTF16PtrFromString(executable)
+	if err != nil {
+		return process, err
+	}
+	command, err := windows.UTF16FromString(windows.ComposeCommandLine(args))
+	if err != nil {
+		return process, err
+	}
+	dir, err := windows.UTF16PtrFromString(filepath.Dir(executable))
+	if err != nil {
+		return process, err
+	}
+	desktop, _ := windows.UTF16PtrFromString(`winsta0\default`)
+	var env *uint16
+	if err = windows.CreateEnvironmentBlock(&env, uiToken, false); err != nil {
+		return process, err
+	}
+	defer windows.DestroyEnvironmentBlock(env)
+	startup := windows.StartupInfo{Cb: uint32(unsafe.Sizeof(windows.StartupInfo{})), Desktop: desktop}
+	create := windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateProcessWithTokenW")
+	if err = create.Find(); err == nil {
+		result, _, callErr := create.Call(uintptr(uiToken), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(&command[0])),
+			uintptr(windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT), uintptr(unsafe.Pointer(env)), uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(&startup)), uintptr(unsafe.Pointer(&process)))
+		if result != 0 {
+			return process, nil
+		}
+		err = callErr
+	}
+	original := err
+	// Win32 may modify the command-line buffer even on failure.
+	command, err = windows.UTF16FromString(windows.ComposeCommandLine(args))
+	if err != nil {
+		return process, err
+	}
+	process = windows.ProcessInformation{}
+	err = windows.CreateProcessAsUser(uiToken, app, &command[0], nil, nil, false, windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT, env, dir, &startup, &process)
+	if err != nil {
+		return process, fmt.Errorf("restart user interface with original token: %w", errors.Join(original, err))
+	}
+	return process, nil
+}
+
+func preflightOriginalUI(executable string, token windows.Token) error {
+	if token.IsElevated() {
+		return nil
+	}
+	process, err := createSuspendedUserProcess(executable, token, []string{executable})
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(process.Process)
+	defer windows.CloseHandle(process.Thread)
+	if err = windows.TerminateProcess(process.Process, 1); err != nil {
+		return err
+	}
+	state, err := windows.WaitForSingleObject(process.Process, 10000)
+	if err != nil {
+		return err
+	}
+	if state != windows.WAIT_OBJECT_0 {
+		return errors.New("preflight UI did not terminate")
+	}
+	return nil
 }

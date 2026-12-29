@@ -145,7 +145,7 @@ func newBackendForStore(runtimeFS fs.FS, runtimeRoot, newStoreName string, brows
 		// Allow detecting/stopping leftover root HEV processes after crash/force-quit.
 		configureAdminDetachedProcess(b.tunAdmin, store, cfg)
 	}
-	b.usageDays = trimUsageDays(loadUsageHistory(store.UsageHistoryPath()), 120)
+	b.usageDays = loadUsageHistory(store.UsageHistoryPath())
 	b.pfMgr = newPortForwardManager(func(line string) {
 		b.addLog("info", "forward", line)
 	})
@@ -494,15 +494,15 @@ func (b *Backend) StartProxy(req StartRequest) error {
 	}
 
 	coreEnv, componentErr := b.componentEnvironment(protocolOf(nodeCopy))
-    if componentErr != nil {
-        b.opMu.Unlock()
-        return componentErr
-    }
-    if withTun && runtime.GOOS == "windows" {
-        if ifIndex, werr := windowsDefaultInterfaceIndex(); werr == nil && ifIndex > 0 {
-            coreEnv = append(coreEnv, fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))
-        }
-    }
+	if componentErr != nil {
+		b.opMu.Unlock()
+		return componentErr
+	}
+	if withTun && runtime.GOOS == "windows" {
+		if ifIndex, werr := windowsDefaultInterfaceIndex(); werr == nil && ifIndex > 0 {
+			coreEnv = append(coreEnv, fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))
+		}
+	}
 
 	b.mu.Lock()
 	b.startChecking = true
@@ -1279,10 +1279,13 @@ func (b *Backend) StopProxy() error {
 	b.pfMgr.StopAll()
 
 	b.mu.Lock()
+	b.flushUsageLocked(time.Now())
 	b.routeState = nil
 	b.state.Running = false
 	b.state.TunRunning = false
 	b.state.CoreRunning = false
+	b.connections = map[string]*ActiveConnection{}
+	b.state.Connections = []ActiveConnection{}
 	b.tunRecovering = false
 	b.trafficCache = trafficSampleState{}
 	b.state.Traffic = TrafficState{RecentBandwidth: []BandwidthSample{}}

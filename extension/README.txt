@@ -10,8 +10,7 @@ Future coordinated updates in Connect reload the installed extension automatical
 
 The desktop window does not need to be running. Chrome starts its own local
 helper. Profiles are separate: %APPDATA%\connect-chrome\config.json. If the other Connect client is already connected, Connect asks before transferring the connection.
-Supported: VLESS/VMess/Trojan including xhttp,
-and AmneziaWG .conf profiles.
+Supported: VLESS/VMess/Trojan including xhttp, and TSudoku 2.0.
 
 This component protects Chrome proxy-compatible traffic, not the whole OS.
 WebRTC non-proxied UDP is disabled while enabled. A failed helper leaves the
@@ -20,5 +19,3 @@ proxy set until you disconnect, preventing a silent return to direct browsing.
 The ZIP is for manual loading after installing the native helper.
 Chrome does not allow an ordinary Windows installer to silently install
 an unpacked extension. Chrome Web Store publication is not part of this build.
-
-AmneziaWG: paste a complete .conf configuration or use Open .conf. Complete self-hosted vpn:// profiles are supported; service keys requiring Amnezia API enrollment are not. AWG uses an independent user-space SOCKS helper, without changing system routes.

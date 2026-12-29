@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,8 +79,17 @@ func (a *App) serveDesktopVPN() (io.Closer, error) {
 	var previous core.StartRequest
 	return serveVPNPeer("desktop", func(command string) (vpnPeerState, error) {
 		state := a.backend.GetState()
+		if strings.HasPrefix(command, "routing-sync:") {
+			var req core.RoutingSyncRequest
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(command, "routing-sync:")), &req); err != nil {
+				return vpnPeerState{}, err
+			}
+			enabled, domains, generation, err := a.backend.SyncRouting(req)
+			return vpnPeerState{Running: state.Running, HostVersion: updates.AppVersion, RoutingSyncEnabled: enabled, RoutingSyncGeneration: generation, RoutingDomains: domains}, err
+		}
 		if command == "status" {
-			return vpnPeerState{Running: state.Running || state.TunRunning, HostVersion: updates.AppVersion}, nil
+			ui := a.backend.GetConfig().UI
+			return vpnPeerState{Running: state.Running || state.TunRunning, HostVersion: updates.AppVersion, RoutingSyncEnabled: ui.SyncBrowserRouting, RoutingSyncGeneration: ui.RoutingSyncGeneration}, nil
 		}
 		mu.Lock()
 		defer mu.Unlock()

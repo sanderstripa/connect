@@ -40,7 +40,23 @@ func saveUsageHistory(path string, days []UsageDay) error {
 	if err := ensureDir(filepath.Dir(path)); err != nil {
 		return err
 	}
-	return os.WriteFile(path, buf, 0o644)
+	// Atomically replace the history only after flushing the new contents.
+	ftmp, err := os.CreateTemp(filepath.Dir(path), ".usage-history-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(ftmp.Name())
+	if _, err = ftmp.Write(buf); err == nil {
+		err = ftmp.Sync()
+	}
+	closeErr := ftmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(ftmp.Name(), path)
 }
 
 func usageDayKey(t time.Time) string {

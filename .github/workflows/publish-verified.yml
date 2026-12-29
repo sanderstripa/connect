@@ -28,8 +28,8 @@ jobs:
           $zip="Connect-$($c.version)-Release-x64.zip"
           Copy-Item verified/bin/Connect-Setup.exe $setup
           Compress-Archive verified/bin/Connect.exe $zip
-          $files=@($setup,$zip,'verified/bin/Connect-Chrome.zip','verified/bin/Connect-AmneziaWG-windows-amd64.zip')
-          if($files.Count -ne 4){throw 'Unexpected component count'}
+          $files=@($setup,$zip,'verified/bin/Connect-Chrome.zip')
+          if($files.Count -ne 3){throw 'Unexpected component count'}
           $sums=foreach($file in $files){"$((Get-FileHash $file).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"}
           $sums | Set-Content SHA256SUMS.txt -Encoding ascii
           $tag="v$($c.version)"

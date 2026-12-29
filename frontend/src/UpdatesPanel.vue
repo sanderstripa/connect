@@ -18,8 +18,8 @@ const {error:problem,show:showProblem,dismiss:dismissProblem,track}=useTransient
 const props=defineProps<{language:string;running:boolean;expanded?:boolean}>();
 const emit=defineEmits<{back:[]}>();
 const text=(ru:string,en:string)=>props.language==='en'?en:ru;
-const ids=['app','xray','geo','amneziawg','tsudoku'];
-const name=(id:string)=>({app:text('Приложение','Application'),xray:'Xray',geo:'GeoIP / GeoSite',amneziawg:'AmneziaWG',tsudoku:'TSudoku'}[id]||id);
+const ids=['app','xray','geo','tsudoku'];
+const name=(id:string)=>({app:'Connect VPN',xray:'Xray',geo:'GeoIP / GeoSite',tsudoku:'TSudoku'}[id]||id);
 const call=(method:string,...args:unknown[])=>Call.ByName('main.App.'+method,...args);
 const notice=ref('');
 const installed=(id:string)=>items.value[id]?.installed||'';
@@ -85,7 +85,7 @@ const summaryState=computed(()=>{
   if(working.value==='all')return 'checking';
   if(ids.some(id=>items.value[id]?.error))return 'error';
   if(!lastFullCheck.value||ids.some(id=>!items.value[id]))return 'unchecked';
-  if(ids.some(id=>items.value[id].releases?.some(r=>compareVersion(id,r.version,installed(id))===1)))return 'available';
+  if(ids.some(id=>options(id).some(r=>compareVersion(id,r.version,installed(id))===1)))return 'available';
   if(ids.some(id=>!installed(id)||!items.value[id].releases?.length||items.value[id].releases.some(r=>compareVersion(id,r.version,installed(id))===undefined)))return 'unchecked';
   return 'latest';
 });
@@ -185,7 +185,7 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
     </section>
     <h2 class="installed-title">{{text('УСТАНОВЛЕННЫЕ КОМПОНЕНТЫ','INSTALLED COMPONENTS')}}</h2>
     <article v-for="id in ids" :key="id" class="update-row" :aria-label="name(id)">
-      <h2>{{name(id)}}</h2>
+      <h2>{{name(id)}} <small v-if="installed(id)&&!atInstalled(id)" class="muted">{{text('Установлена','Installed')}}: {{displayVersion(installed(id),id)}}</small></h2>
       <span class="ui-select-field version-field" :title="versionLabel(id)">
         <span class="version-value" aria-hidden="true">{{versionLabel(id)}}</span>
         <select class="ui-select" v-model="selected[id]" :disabled="blocked||!options(id).length" :aria-label="name(id)+' '+text('версия','version')">
@@ -194,7 +194,8 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
         </select>
         <ChevronDown :size="14"/>
       </span>
-      <button class="row-action" :class="[primary(id)?'primary':'secondary',{'current-version':!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id}]" :disabled="!canAct(id)" @click="act(id)">{{actionLabel(id)}}</button>
+      <span v-if="!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id" class="current-version status-current"><Check :size="12"/>{{items[id]?.error?text('Не проверено','Not checked'):text('Актуально','Current')}}</span>
+      <button v-else class="row-action" :class="[primary(id)?'primary':'secondary',{'current-version':!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id}]" :disabled="!canAct(id)" @click="act(id)">{{actionLabel(id)}}</button>
     </article>
     <div class="toggle-row preview-row"><span id="preview-label">{{text('Предварительные выпуски','Pre-release versions')}}</span><label class="preview-switch"><input type="checkbox" role="switch" aria-labelledby="preview-label" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch" aria-hidden="true"/></label></div>
     <p v-if="notice" class="hint update-notice" role="status">{{notice}}</p>
@@ -250,4 +251,5 @@ onUnmounted(()=>{if(timer)clearInterval(timer)});
 .version-field .version-value{line-height:28px}
 .update-row .row-action{grid-column:2;grid-row:1/3}
 .preview-row{padding-top:10px}
+.status-current{grid-column:2;grid-row:1/3;display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:10px;color:var(--green)}
 </style>

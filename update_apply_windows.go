@@ -391,6 +391,11 @@ func applyStagedApplication(root string) error {
 	if err = updates.CheckAppReplacement(p, filepath.Dir(spec.Executable), userExt, access); err != nil {
 		return fmt.Errorf("verify update files before restart: %w", err)
 	}
+	// Do not close the existing UI until the original token has successfully
+	// created a suspended application process on the interactive desktop.
+	if err = preflightOriginalUI(spec.Executable, token); err != nil {
+		return fmt.Errorf("verify restart before closing application: %w", err)
+	}
 	if err = os.WriteFile(filepath.Join(root, "ready"), []byte("ready"), 0600); err != nil {
 		return err
 	}

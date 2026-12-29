@@ -30,6 +30,21 @@ func (b *Backend) saveConfig(next AppConfig, applyToConnection bool) error {
 	wasRunning := b.state.Running
 	wasTun := b.state.TunRunning
 	normalizeConfig(&next, b.store.RuntimeDir())
+	if prev != nil {
+		if (prev.UI.SyncBrowserRouting || next.UI.SyncBrowserRouting) && next.Routing.SyncRevision != prev.Routing.SyncRevision {
+			b.mu.Unlock()
+			return fmt.Errorf("routing was synchronized; reopen settings before saving to avoid losing exclusions")
+		}
+		next.UI.RoutingSyncGeneration = prev.UI.RoutingSyncGeneration
+		if prev.UI.SyncBrowserRouting != next.UI.SyncBrowserRouting {
+			next.UI.RoutingSyncGeneration++
+		}
+		if prev.Routing.CustomRules != next.Routing.CustomRules || prev.UI.SyncBrowserRouting != next.UI.SyncBrowserRouting {
+			next.Routing.SyncRevision = prev.Routing.SyncRevision + 1
+		} else {
+			next.Routing.SyncRevision = prev.Routing.SyncRevision
+		}
+	}
 
 	launchAtLoginChanged := prev != nil && prev.UI.LaunchAtLogin != next.UI.LaunchAtLogin
 	launchAtLoginEnabled := next.UI.LaunchAtLogin
@@ -117,7 +132,7 @@ func configChangeRequiresRestart(prev AppConfig, next AppConfig) bool {
 
 func (b *Backend) UpsertNode(node NodeConfig) (NodeConfig, error) {
 	switch protocolOf(node) {
-	case "xray", "amneziawg", "tsudoku":
+	case "xray", "tsudoku":
 	default:
 		return NodeConfig{}, fmt.Errorf("unsupported protocol: %s", protocolOf(node))
 	}

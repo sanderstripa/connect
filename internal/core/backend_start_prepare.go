@@ -52,7 +52,7 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	}
 	plan.node = *node
 	switch protocolOf(plan.node) {
-	case "xray", "amneziawg", "tsudoku":
+	case "xray", "tsudoku":
 	default:
 		return proxyStartPlan{}, fmt.Errorf("unsupported protocol: %s", protocolOf(plan.node))
 	}
@@ -74,9 +74,6 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	runtimeConfig.Tun.Enabled = plan.withTun
 	if plan.withTun && runtimeConfig.Tun.MTU > 1500 {
 		runtimeConfig.Tun.MTU = 1500
-	}
-	if protocolOf(plan.node) == "amneziawg" && (runtimeConfig.Routing.ProxyMode != "global" || runtimeConfig.Routing.CustomRulesEnabled) {
-		return proxyStartPlan{}, fmt.Errorf("AmneziaWG: выберите режим Весь трафик / select All traffic")
 	}
 	if plan.withTun && protocolOf(plan.node) == "tsudoku" {
 		// Resolve by the system before capturing traffic. TSudoku otherwise resolves
@@ -125,9 +122,6 @@ func (b *Backend) prepareProxyStartLocked(req StartRequest) (proxyStartPlan, err
 	}
 	componentName := protocolOf(plan.node)
 	componentFile := componentName + ".exe"
-	if componentName == "amneziawg" {
-		componentFile = "awg-client.exe"
-	}
 	plan.engineBinary, err = b.resolveComponentLocked(componentName, componentFile, plan.engineBinary)
 	if err != nil {
 		return proxyStartPlan{}, err

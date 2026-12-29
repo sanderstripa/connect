@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { useConnectionElapsed } from '../composables/useConnectionElapsed';
 import { ArrowRight, ShieldCheck } from 'lucide-vue-next';
 import type { RuntimeState, NodeConfig, UsageDay } from '../types';
-const props = defineProps<{page:string;state?:RuntimeState;active?:NodeConfig;days:UsageDay[];usageAvailable:boolean;language:string;busy:boolean}>();
+const props = defineProps<{page:string;state?:RuntimeState;active?:NodeConfig;days:UsageDay[];lifetimeBytes?:number;usageAvailable:boolean;language:string;busy:boolean}>();
 const emit = defineEmits<{connections:[];servers:[];'close-all':[]}>();
 const t=(ru:string,en:string)=>props.language==='en'?en:ru;
 function bytes(n?:number) {
@@ -25,15 +26,21 @@ function path(key:'rxBps'|'txBps'){
 }
 const localDate=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const today=computed(()=>props.days.find(d=>d.date===localDate()));
+const units = ref<Record<string, 'gb'|'mb'>>({});
+function toggleUnit(key:string, value?:number) {
+  if (value === undefined) return;
+  units.value[key] = (units.value[key] || (value >= 1024**3 ? 'gb' : 'mb')) === 'gb' ? 'mb' : 'gb';
+}
+function usageBytes(key:string, value?:number) {
+  if (value === undefined) return '—';
+  if (!units.value[key]) return bytes(value);
+  const gb = units.value[key] === 'gb';
+  return (value / (gb ? 1024**3 : 1024**2)).toLocaleString(props.language==='en'?'en':'ru', {maximumFractionDigits:2}) + ' ' + (gb?t('ГБ','GB'):t('МБ','MB'));
+}
 const maxDaily=computed(()=>Math.max(1,...props.days.map(d=>d.rx+d.tx)));
-const elapsed=computed(()=>{
-  if(!props.state?.running||!props.state.startedAtUnix) return '—';
-  const s=Math.max(0,Math.floor(Date.now()/1000)-props.state.startedAtUnix);
-  return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':');
-});
+const elapsed = useConnectionElapsed(() => props.state);
 const connections=computed(()=>props.state?.connections || []);
 const visibleConnections=computed(()=>props.page==='home'?connections.value.slice(0,4):connections.value);
-function direction(raw:string){return raw==='direct'?t('Напрямую','Direct'):raw==='proxy'?t('Через VPN','Via VPN'):raw||'—'}
 </script>
 <template>
   <div class="monitor-panel">
@@ -44,8 +51,8 @@ function direction(raw:string){return raw==='direct'?t('Напрямую','Direc
           <div class="rate-values"><strong>↓ {{bytes(rates?.rxBps)}}<small>{{t('/с','/s')}}</small></strong><strong>↑ {{bytes(rates?.txBps)}}<small>{{t('/с','/s')}}</small></strong></div>
           <svg class="monitor-chart" viewBox="0 0 310 134" role="img" :aria-label="t('График входящего и исходящего трафика','Download and upload traffic chart')">
             <line v-for="y in [12,37,62,87,112]" :key="y" x1="20" :y1="y" x2="300" :y2="y" stroke="var(--line)"/>
-            <path :d="path('rxBps')" fill="none" stroke="var(--text)" stroke-width="1.5"/>
-            <path :d="path('txBps')" fill="none" stroke="var(--muted)" stroke-width="1.5"/>
+            <path :d="path('rxBps')" fill="none" stroke="var(--traffic-rx)" stroke-width="1.5"/>
+            <path :d="path('txBps')" fill="none" stroke="var(--traffic-tx)" stroke-width="1.5"/>
             <text x="20" y="130">−60s</text><text x="150" y="130">−30s</text><text x="300" y="130" text-anchor="end">{{t('Сейчас','Now')}}</text>
           </svg>
           <small class="muted" v-if="!samples.length">{{t('Нет замеров','No samples yet')}}</small>
@@ -61,14 +68,15 @@ function direction(raw:string){return raw==='direct'?t('Напрямую','Direc
       </div>
     </template>
     <div v-if="page==='home'||page==='statistics'" class="monitor-grid totals">
-      <section class="monitor-card"><h2>{{t('ПОЛУЧЕНО ЗА СЕГОДНЯ','RECEIVED TODAY')}}</h2><strong>{{bytes(usageAvailable?(today?.rx||0):undefined)}}</strong></section>
-      <section class="monitor-card"><h2>{{t('ОТПРАВЛЕНО ЗА СЕГОДНЯ','SENT TODAY')}}</h2><strong>{{bytes(usageAvailable?(today?.tx||0):undefined)}}</strong></section>
+      <section class="monitor-card"><h2>{{t('ПОЛУЧЕНО ЗА СЕГОДНЯ','RECEIVED TODAY')}}</h2><button class="usage-value" @click="toggleUnit('rx',usageAvailable?(today?.rx||0):undefined)">{{usageBytes('rx',usageAvailable?(today?.rx||0):undefined)}}</button></section>
+      <section class="monitor-card"><h2>{{t('ОТПРАВЛЕНО ЗА СЕГОДНЯ','SENT TODAY')}}</h2><button class="usage-value" @click="toggleUnit('tx',usageAvailable?(today?.tx||0):undefined)">{{usageBytes('tx',usageAvailable?(today?.tx||0):undefined)}}</button></section>
+      <section class="monitor-card"><h2>{{t('ВСЕГО ЗА ВСЁ ВРЕМЯ','ALL-TIME TOTAL')}}</h2><button class="usage-value" @click="toggleUnit('total',lifetimeBytes)">{{usageBytes('total',lifetimeBytes)}}</button></section>
     </div>
     <section v-if="page==='statistics'" class="monitor-card">
       <h2>{{t('ПОТРЕБЛЕНИЕ ПО ДНЯМ','DAILY USAGE')}}</h2>
       <div class="chart-legend"><span>↓ {{t('Получено','Received')}}</span><span>↑ {{t('Отправлено','Sent')}}</span></div>
       <div v-if="days.length" class="daily-chart">
-        <div v-for="day in days" :key="day.date" class="daily-column" :title="day.date+' · ↓ '+bytes(day.rx)+' · ↑ '+bytes(day.tx)">
+        <div v-for="day in days" :key="day.date" class="daily-column" :title="day.date+' · ↓ '+bytes(day.rx)+' · ↑ '+bytes(day.tx)+' · '+t('Всего','Total')+' '+bytes(day.rx+day.tx)">
           <div class="bar-area"><div class="daily-bar" :style="{height:(day.rx+day.tx)/maxDaily*100+'%'}"><div :style="{height:day.tx/Math.max(1,day.rx+day.tx)*100+'%'}"></div></div></div>
           <small>{{day.date.slice(5)}}</small>
         </div>
@@ -77,11 +85,12 @@ function direction(raw:string){return raw==='direct'?t('Напрямую','Direc
     </section>
     <section v-if="page==='home'||page==='connections'" class="connection-table">
       <div class="table-heading"><strong>{{t('Активные соединения','Active connections')}}</strong><button v-if="page==='home'" @click="emit('connections')">{{t('Все соединения','All connections')}} <ArrowRight :size="15"/></button><button v-else class="secondary" :disabled="busy||!state?.running" @click="emit('close-all')">{{t('Закрыть все','Close all')}}</button></div>
-      <table><thead><tr><th>{{t('Адрес','Address')}}</th><th>{{t('Транспорт','Transport')}}</th><th>{{t('Маршрут','Route')}}</th><th>{{t('События','Events')}}</th></tr></thead><tbody>
-        <tr v-for="c in visibleConnections" :key="c.id"><td :title="c.destination">{{c.destination}}</td><td>{{c.network.toUpperCase()}}</td><td>{{direction(c.direction)}}</td><td>{{c.hits}}</td></tr>
+      <table><thead><tr><th>{{t('Адрес','Address')}}</th><th>{{t('Транспорт','Transport')}}</th><th>{{t('Локальный адрес','Local address')}}</th></tr></thead><tbody>
+        <tr v-for="c in visibleConnections" :key="c.id"><td :title="c.destination">{{c.destination}}</td><td>{{c.network.toUpperCase()}}</td><td :title="c.source">{{c.source || '—'}}</td></tr>
       </tbody></table>
-      <p v-if="!visibleConnections.length" class="hint">{{t('Нет зарегистрированных соединений','No recorded connections')}}</p>
-      <p v-if="visibleConnections.length" class="hint">{{t('Данные журнала подключений; объём по каждому адресу не измеряется.','Connection log data; per-address bytes are not measured.')}}</p>
+      <p v-if="state?.connectionsError" class="hint" role="status">{{t('Не удалось получить текущие соединения','Could not read live connections')}}: {{state.connectionsError}}</p>
+      <p v-else-if="!visibleConnections.length" class="hint">{{t('Нет зарегистрированных соединений','No recorded connections')}}</p>
+      <p v-if="visibleConnections.length" class="hint">{{t('Текущие TCP-сокеты сетевого ядра. Адреса внутри мультиплексированного туннеля и UDP не отображаются.','Live TCP sockets of the network core. Multiplexed tunnel destinations and UDP are not displayed.')}}</p>
       <button v-if="page==='connections'" class="secondary wide" @click="emit('servers')">{{t('Профили VPN','VPN profiles')}} <ArrowRight :size="15"/></button>
     </section>
   </div>

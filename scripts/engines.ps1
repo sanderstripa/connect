@@ -25,16 +25,6 @@ foreach($name in $geoFiles.Keys) {
  Copy-Item -LiteralPath (Join-Path $scratch $name) -Destination $out
 }
 Set-Content -LiteralPath (Join-Path $out 'geo-version.txt') -Value $geoVersion -Encoding ascii
-Push-Location $root
-try {
- & go test ./internal/awgconfig ./cmd/awg-client
- if($LASTEXITCODE -ne 0){throw 'AmneziaWG tests failed'}
- $env:CGO_ENABLED='0'
- & go build -trimpath '-ldflags=-w -s' -o (Join-Path $out 'awg-client.exe') ./cmd/awg-client
- if($LASTEXITCODE -ne 0){throw 'AmneziaWG build failed'}
- Get-ChildItem -LiteralPath (Join-Path $root 'build/licenses') -Filter 'AmneziaWG-*.txt' | Copy-Item -Destination $out
-}finally{Pop-Location}
-
 $tsudoku = Join-Path $out 'tsudoku.exe'
 Invoke-WebRequest 'https://github.com/SUDOKU-ASCII/tsudoku/releases/download/v2.0.0/tsudoku-windows-amd64.exe' -OutFile $tsudoku
 if ((Get-FileHash -LiteralPath $tsudoku -Algorithm SHA256).Hash -ne '384192c87850a5bb5dcf47c9f0313e3205cb86b3afd9f5a9a3ed2c83544c9125') { throw 'TSudoku v2.0.0 checksum mismatch' }

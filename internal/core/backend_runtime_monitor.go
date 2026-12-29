@@ -88,28 +88,7 @@ func (b *Backend) parseRouteLineLocked(line string) {
 	if len(m) != 5 {
 		return
 	}
-	network := strings.ToUpper(m[1])
-	src := m[2]
-	dst := m[3]
 	dir := strings.ToLower(m[4])
-	id := network + "|" + src + "|" + dst + "|" + dir
-	now := time.Now()
-	conn, ok := b.connections[id]
-	if !ok {
-		conn = &ActiveConnection{
-			ID:          id,
-			Network:     network,
-			Source:      src,
-			Destination: dst,
-			Direction:   dir,
-			LastSeen:    now,
-			Hits:        1,
-		}
-		b.connections[id] = conn
-	} else {
-		conn.LastSeen = now
-		conn.Hits++
-	}
 	if dir == "direct" {
 		b.state.Traffic.DirectConnDecisions++
 	} else {
@@ -200,15 +179,21 @@ func (b *Backend) applyCoreTrafficCountersLocked(directTx, directRx, proxyTx, pr
 
 func (b *Backend) recordUsageDeltaLocked(now time.Time, tx, rx, directTx, directRx, proxyTx, proxyRx uint64) {
 	b.usageDays = addUsageToDay(b.usageDays, usageDayKey(now), tx, rx, directTx, directRx, proxyTx, proxyRx)
-	b.usageDays = trimUsageDays(b.usageDays, 120)
 	b.usageDirty = true
 	if b.usageDirty && (b.lastUsageFlush.IsZero() || now.Sub(b.lastUsageFlush) > 15*time.Second) {
-		if err := saveUsageHistory(b.store.UsageHistoryPath(), b.usageDays); err != nil {
-			b.state.LastError = fmt.Sprintf("save usage history: %v", err)
-		} else {
-			b.usageDirty = false
-			b.lastUsageFlush = now
-		}
+		b.flushUsageLocked(now)
+	}
+}
+
+func (b *Backend) flushUsageLocked(now time.Time) {
+	if !b.usageDirty || b.store == nil {
+		return
+	}
+	if err := saveUsageHistory(b.store.UsageHistoryPath(), b.usageDays); err != nil {
+		b.state.LastError = fmt.Sprintf("save usage history: %v", err)
+	} else {
+		b.usageDirty = false
+		b.lastUsageFlush = now
 	}
 }
 
@@ -577,10 +562,15 @@ func (b *Backend) tick() {
 		b.state.Traffic.LastSampleUnixMillis = now.UnixMilli()
 	}
 
-	cutoff := now.Add(-45 * time.Second)
-	for id, conn := range b.connections {
-		if conn.LastSeen.Before(cutoff) {
-			delete(b.connections, id)
+	// Current sockets, not historical log matches. Only the running core
+	// owns these sockets, so unrelated system processes never appear.
+	b.connections = map[string]*ActiveConnection{}
+	b.state.ConnectionsError = ""
+	if b.state.CoreRunning {
+		var err error
+		b.connections, err = liveCoreConnections(b.coreProc.PID(), now)
+		if err != nil {
+			b.state.ConnectionsError = err.Error()
 		}
 	}
 	b.state.Connections = topConnections(b.connections, 200)

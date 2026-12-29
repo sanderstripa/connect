@@ -20,18 +20,19 @@ import (
 const chromeOrigin = "chrome-extension://gmhibjohmhkchkongeibochdfidjiiic/"
 
 type chromeRequest struct {
-	ID               int    `json:"id"`
-	Action           string `json:"action"`
-	ProbeURL         string `json:"probeURL"`
-	Link             string `json:"link"`
-	Name             string `json:"name"`
-	NodeID           string `json:"nodeId"`
-	Confirmed        bool   `json:"confirmed"`
-	HandoffID        int    `json:"handoffId"`
-	HandoffError     string `json:"handoffError"`
-	ExtensionVersion string `json:"extensionVersion"`
-	UpdateID         int    `json:"updateId"`
-	UpdateError      string `json:"updateError"`
+	RoutingSync      core.RoutingSyncRequest `json:"routingSync"`
+	ID               int                     `json:"id"`
+	Action           string                  `json:"action"`
+	ProbeURL         string                  `json:"probeURL"`
+	Link             string                  `json:"link"`
+	Name             string                  `json:"name"`
+	NodeID           string                  `json:"nodeId"`
+	Confirmed        bool                    `json:"confirmed"`
+	HandoffID        int                     `json:"handoffId"`
+	HandoffError     string                  `json:"handoffError"`
+	ExtensionVersion string                  `json:"extensionVersion"`
+	UpdateID         int                     `json:"updateId"`
+	UpdateError      string                  `json:"updateError"`
 }
 type chromeNode struct {
 	ID       string `json:"id"`
@@ -40,20 +41,24 @@ type chromeNode struct {
 	Address  string `json:"address"`
 }
 type chromeResponse struct {
-	ID               int          `json:"id"`
-	OK               bool         `json:"ok"`
-	Error            string       `json:"error,omitempty"`
-	Connected        bool         `json:"connected"`
-	ActiveNodeID     string       `json:"activeNodeId"`
-	Nodes            []chromeNode `json:"nodes"`
-	Port             int          `json:"port"`
-	Event            string       `json:"event,omitempty"`
-	DesktopRunning   bool         `json:"desktopRunning"`
-	HandoffID        int          `json:"handoffId,omitempty"`
-	HostVersion      string       `json:"hostVersion"`
-	ExtensionVersion string       `json:"extensionVersion,omitempty"`
-	UpdateID         int          `json:"updateId,omitempty"`
-	UpdateVersion    string       `json:"updateVersion,omitempty"`
+	RoutingSyncGeneration uint64       `json:"routingSyncGeneration"`
+	RoutingSyncEnabled    bool         `json:"routingSyncEnabled"`
+	RoutingSyncAvailable  bool         `json:"routingSyncAvailable"`
+	RoutingDomains        []string     `json:"routingDomains,omitempty"`
+	ID                    int          `json:"id"`
+	OK                    bool         `json:"ok"`
+	Error                 string       `json:"error,omitempty"`
+	Connected             bool         `json:"connected"`
+	ActiveNodeID          string       `json:"activeNodeId"`
+	Nodes                 []chromeNode `json:"nodes"`
+	Port                  int          `json:"port"`
+	Event                 string       `json:"event,omitempty"`
+	DesktopRunning        bool         `json:"desktopRunning"`
+	HandoffID             int          `json:"handoffId,omitempty"`
+	HostVersion           string       `json:"hostVersion"`
+	ExtensionVersion      string       `json:"extensionVersion,omitempty"`
+	UpdateID              int          `json:"updateId,omitempty"`
+	UpdateVersion         string       `json:"updateVersion,omitempty"`
 }
 
 func readNativeMessage(r io.Reader, target any) error {
@@ -359,8 +364,16 @@ func runChromeHost() bool {
 			continue
 		}
 		var err error
+		var routingPeer vpnPeerState
 		switch req.Action {
 		case "status":
+		case "sync-routing":
+			raw, e := json.Marshal(req.RoutingSync)
+			if e != nil {
+				err = e
+			} else {
+				routingPeer, err = contactVPNPeer("desktop", "routing-sync:"+string(raw), 4*time.Second)
+			}
 		case "import":
 			_, err = b.ImportShortLink(req.Name, req.Link)
 		case "select":
@@ -390,6 +403,14 @@ func runChromeHost() bool {
 		versionMu.Unlock()
 		desktop, statusErr := contactVPNPeer("desktop", "status", time.Second)
 		response.DesktopRunning = desktop.Running
+		response.RoutingSyncGeneration = desktop.RoutingSyncGeneration
+		response.RoutingSyncEnabled = desktop.RoutingSyncEnabled
+		response.RoutingSyncAvailable = desktop.HostVersion != ""
+		if req.Action == "sync-routing" {
+			response.RoutingSyncGeneration = routingPeer.RoutingSyncGeneration
+			response.RoutingSyncEnabled = routingPeer.RoutingSyncEnabled
+			response.RoutingDomains = routingPeer.RoutingDomains
+		}
 		if req.Action == "status" && err == nil {
 			err = statusErr
 		}

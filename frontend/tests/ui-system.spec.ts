@@ -28,7 +28,7 @@ test('Soulu colours and window controls retain settings-only preferences and key
   await page.locator('html').evaluate((e,t)=>e.setAttribute('data-theme',t),theme);
   await expect(settings).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await page.locator('.window-minimize').hover();
-  await expect(page.locator('.window-minimize')).toHaveCSS('background-color',theme==='dark'?'rgb(32, 33, 37)':'rgb(237, 237, 239)');
+  await expect(page.locator('.window-minimize')).toHaveCSS('background-color',theme==='dark'?'rgb(32, 33, 37)':'rgb(235, 239, 237)');
   await page.locator('.window-close').hover();
   await expect(page.locator('.window-close')).toHaveCSS('border-radius','50%');
   await expect(page.locator('.window-close')).toHaveCSS('background-color',theme==='dark'?'rgb(84, 36, 47)':'rgb(246, 209, 217)');
@@ -40,7 +40,7 @@ test('Soulu colours and window controls retain settings-only preferences and key
  await expect(page.getByRole('button',{name:'Обновление',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Оформление',exact:true}).click();
  await expect(page.getByRole('group',{name:'Язык интерфейса'})).toBeVisible();
- for(const [button,bg,ink] of [['Светлая','rgb(255, 255, 255)','rgb(36, 38, 40)'],['Тёмная','rgb(8, 9, 11)','rgb(238, 238, 239)']]){
+ for(const [button,bg,ink] of [['Светлая','color(srgb 0.977451 0.986471 0.981765)','rgb(36, 38, 40)'],['Тёмная','rgb(8, 9, 11)','rgb(238, 238, 239)']]){
   await page.getByRole('button',{name:button,exact:true}).click();
   await expect(page.locator('html')).toHaveCSS('background-color',bg);await expect(page.locator('html')).toHaveCSS('color',ink);
  }

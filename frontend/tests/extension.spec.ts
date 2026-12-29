@@ -9,7 +9,7 @@ async function setup(page:Page,{empty=false,failed=false,handoff=false}={}){
   const type=name.endsWith('.css')?'text/css':name.endsWith('.js')?'text/javascript':name.endsWith('.ttf')?'font/ttf':name.endsWith('.png')?'image/png':'text/html';await route.fulfill({contentType:type,body:await fs.readFile(file)});
  });
  await page.addInitScript(({empty,failed,handoff})=>{
-  const state:any={ok:true,connected:false,desired:false,busy:false,activeNodeId:'s',confirmDesktop:handoff,nodes:empty?[]:[{id:'x',name:'Amsterdam-Chrome',protocol:'xray'},{id:'s',name:'203.0.113.20',protocol:'xray'},{id:'m',name:'Мой AmneziaWG',protocol:'amneziawg'}]};
+  const state:any={ok:true,connected:false,desired:false,busy:false,activeNodeId:'s',confirmDesktop:handoff,nodes:empty?[]:[{id:'x',name:'Amsterdam-Chrome',protocol:'xray'},{id:'s',name:'203.0.113.20',protocol:'xray'},{id:'m',name:'Мой TSudoku',protocol:'tsudoku'}]};
   if(handoff)window.close=()=>{};
   const listeners:any[]=[];(window as any).calls=[];
   (window as any).chrome={runtime:{async sendMessage(m:any){
@@ -20,7 +20,7 @@ async function setup(page:Page,{empty=false,failed=false,handoff=false}={}){
    if(m.action==='disconnect'){state.connected=false;state.desired=false;}
    if(m.action==='delete'){state.nodes=state.nodes.filter((n:any)=>n.id!==m.nodeId);if(state.activeNodeId===m.nodeId){state.connected=false;state.desired=false;}}
    if(m.action==='import'){
-    const p=m.link.startsWith('[Interface]')?'amneziawg':m.link.startsWith('vless://')?'xray':'';
+    const p=m.link.startsWith('tsudoku://')?'tsudoku':m.link.startsWith('vless://')?'xray':'';
     if(!p){state.ok=false;state.error='Некорректная ссылка';}else state.nodes.push({id:'new-'+state.nodes.length,name:m.name||('Мой '+p),protocol:p});
    }
    if(m.action==='cancel-handoff')state.confirmDesktop=false;
@@ -39,14 +39,14 @@ test('compact popup switches profiles exclusively without a settings tab',async(
  expect(await page.evaluate(()=>(window as any).calls.filter((m:any)=>m.action==='activate').map((m:any)=>m.nodeId))).toEqual(['x','s']);
  for(const theme of ['light','dark'] as const){await page.emulateMedia({colorScheme:theme});await assertFits(page);if(process.env.SUDOKU_PREVIEW_DIR)await page.locator('body').screenshot({path:path.join(process.env.SUDOKU_PREVIEW_DIR,`chrome-list-${theme}.png`)});}
  await s.click();await expect(page.locator('.profile [role=switch][aria-checked=true]')).toHaveCount(0);await expect(page.getByText('Вы отключены')).toBeVisible();
- page.on('dialog',d=>d.accept());await page.getByRole('button',{name:'Удалить Мой AmneziaWG'}).click();await expect(page.locator('.profile [role=switch]')).toHaveCount(2);
+ page.on('dialog',d=>d.accept());await page.getByRole('button',{name:'Удалить Мой TSudoku'}).click();await expect(page.locator('.profile [role=switch]')).toHaveCount(2);
 });
 
 test('empty popup imports links in place with automatic protocol detection',async({page})=>{
  await setup(page,{empty:true});await expect(page.locator('.profile [role=switch]')).toHaveCount(0);await expect(page.getByRole('button',{name:'Добавить',exact:true})).toBeVisible();
  const url=page.url();await page.getByRole('button',{name:'Добавить',exact:true}).click();await expect(page.getByRole('heading',{name:'Добавить соединение'})).toBeVisible();
  await page.getByLabel('Ссылка или конфигурация').fill('invalid');await page.getByRole('button',{name:'Добавить',exact:true}).click();await expect(page.getByRole('alert')).toHaveText('Некорректная ссылка');await expect(page.locator('#link')).toHaveValue('invalid');
- for(const [link,protocol,name]of [['vless://example','Xray','Amsterdam-Chrome'],['[Interface]\nPrivateKey=test','AmneziaWG','Мой AmneziaWG']]){
+ for(const [link,protocol,name]of [['vless://example','Xray','Amsterdam-Chrome'],['tsudoku://example','TSudoku','Мой TSudoku']]){
   if(await page.locator('#editor').isHidden())await page.getByRole('button',{name:'Добавить',exact:true}).click();
   await page.getByLabel('Ссылка или конфигурация').fill(link);await expect(page.locator('#detected')).toHaveText('Протокол · '+protocol);
   await page.locator('#name').fill(name);await assertFits(page);
@@ -71,12 +71,6 @@ test('language and theme persist while inline editor keeps its draft and alignme
  await page.locator('#language').click();await page.reload();await expect(page.locator('html')).toHaveAttribute('lang','en');await expect(page.locator('html')).toHaveAttribute('data-theme',theme!);await assertFits(page);
 });
 
-test('AmneziaWG file import detects protocol and creates an inline toggle',async({page})=>{
- await setup(page,{empty:true});await page.locator('#add').click();
- await page.locator('#config-file').setInputFiles({name:'AWG-test.conf',mimeType:'text/plain',buffer:Buffer.from('[Interface]\nAddress = 10.8.0.2/32\n[Peer]\nEndpoint = example.test:51820')});
- await expect(page.locator('#detected')).toContainText('AmneziaWG');await expect(page.locator('#name')).toHaveValue('AWG-test');await page.locator('#save').click();
- await expect(page.locator('#profiles')).toContainText('AmneziaWG');await page.getByRole('switch',{name:/AmneziaWG — AWG-test/}).click();await expect(page.getByRole('switch',{name:/AmneziaWG — AWG-test/})).toHaveAttribute('aria-checked','true');await assertFits(page);
-});
 test('toolbar handoff displays only a compact confirmation',async({page})=>{
  await setup(page,{handoff:true});
  const dialog=page.getByRole('dialog');

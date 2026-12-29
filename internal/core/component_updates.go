@@ -37,7 +37,7 @@ func (b *Backend) updateManagerForLocked(only string) (*updates.Manager, error) 
 	if data, err := os.ReadFile(filepath.Join(dir, "components.json")); err == nil {
 		_ = json.Unmarshal(data, &runtimeStamps)
 	}
-	for id, name := range map[string]string{"xray": "xray.exe", "amneziawg": "awg-client.exe", "tsudoku": "tsudoku.exe"} {
+	for id, name := range map[string]string{"xray": "xray.exe", "tsudoku": "tsudoku.exe"} {
 		if only != "" && only != id {
 			continue
 		}
@@ -91,7 +91,7 @@ func (b *Backend) GetUpdateStatus(id string, check, preview bool) (updates.Compo
 		return updates.Component{}, err
 	}
 	status := m.Status(id, check, preview)
-	if status.Installed == "" && status.Error == "" && runtimeErr != nil && (id == "xray" || id == "amneziawg" || id == "tsudoku") {
+	if status.Installed == "" && status.Error == "" && runtimeErr != nil && (id == "xray" || id == "tsudoku") {
 		status.Error = runtimeErr.Error()
 	}
 	return status, nil

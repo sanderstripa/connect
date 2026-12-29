@@ -5,7 +5,7 @@ const ids=Object.fromEntries([...bindings.matchAll(/export function (\w+)\([^]*?
 test('expanded mode shares the VPN state and uses real traffic and settings',async({page})=>{
   let cfg:any={activeNodeId:'one',nodes:[{id:'one',name:'Home VPN',protocol:'tsudoku',serverAddress:'vpn.example:443'}],routing:{proxyMode:'global',customRules:'',ruleUrls:[]},tun:{enabled:true,mtu:1500},core:{autoStart:false},ui:{theme:'dark',language:'ru'}};
   const now=new Date(),date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
-  let state:any={running:true,coreRunning:true,tunRunning:true,startedAtUnix:Math.floor(Date.now()/1000)-60,kernel:{latencyMs:48},traffic:{recentBandwidth:[{at:new Date(Date.now()-1000).toISOString(),rxBps:1048576,txBps:65536,totalTx:100,totalRx:200},{at:now.toISOString(),rxBps:2097152,txBps:131072,totalTx:200,totalRx:400}]},connections:[{id:'1',network:'tcp',destination:'site.example:443',direction:'proxy',hits:2}],recentLogs:[{id:'1',timestamp:now.toISOString(),level:'INFO',message:'VPN started'}]};
+  let state:any={running:true,coreRunning:true,tunRunning:true,startedAtUnix:Date.now()-60000,kernel:{latencyMs:48},traffic:{recentBandwidth:[{at:new Date(Date.now()-1000).toISOString(),rxBps:1048576,txBps:65536,totalTx:100,totalRx:200},{at:now.toISOString(),rxBps:2097152,txBps:131072,totalTx:200,totalRx:400}]},connections:[{id:'1',network:'tcp',destination:'site.example:443',direction:'proxy',hits:2}],recentLogs:[{id:'1',timestamp:now.toISOString(),level:'INFO',message:'VPN started'}]};
   const calls:string[]=[];const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/wails/runtime',async route=>{
@@ -30,6 +30,13 @@ test('expanded mode shares the VPN state and uses real traffic and settings',asy
   await expect(page.getByRole('img',{name:'График входящего и исходящего трафика'})).toBeVisible();
   await expect(page.getByText('site.example:443')).toBeVisible();
   await expect(page.locator('.totals')).toContainText('1 МБ');
+  await expect(page.locator('.totals .monitor-card')).toHaveCount(3);
+  const elapsed=page.locator('.profile-metrics b').last();
+  await expect(elapsed).toHaveText(/00:01:\d{2}/);
+  const before=await elapsed.textContent();
+  await expect(elapsed).not.toHaveText(before!);
+  await page.locator('.totals .usage-value').first().click();
+  await expect(page.locator('.totals .usage-value').first()).toContainText('ГБ');
   if(process.env.CONNECT_PREVIEW_DIR) {
     fs.mkdirSync(process.env.CONNECT_PREVIEW_DIR,{recursive:true});
     await page.evaluate(()=>document.fonts.ready);

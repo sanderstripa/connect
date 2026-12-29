@@ -8,11 +8,11 @@
   font-family: Montserrat, sans-serif;
   color: var(--text);
   background: var(--bg);
-  --bg: #ffffff;
+  --bg: color-mix(in srgb, #ffffff 95%, #8cbaa2 5%);
   --text: #242628;
   --muted: #73767b;
   --line: #e6e7e9;
-  --hover: #ededef;
+  --hover: #ebefed;
   --accent: #242628;
   --inverse: #fff;
   --green: #438067;

@@ -87,6 +87,30 @@ func (s *Store) Load() (*AppConfig, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
+	for _, node := range cfg.Nodes {
+		if protocolOf(node) != "amneziawg" {
+			continue
+		}
+		backup := s.configPath + ".pre-1.6.2"
+		f, e := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if e == nil {
+			_, e = f.Write(raw)
+			if e == nil {
+				e = f.Sync()
+			}
+			closeErr := f.Close()
+			if e == nil {
+				e = closeErr
+			}
+			if e != nil {
+				_ = os.Remove(backup)
+				return nil, fmt.Errorf("backup obsolete profiles: %w", e)
+			}
+		} else if !errors.Is(e, os.ErrExist) {
+			return nil, fmt.Errorf("backup obsolete profiles: %w", e)
+		}
+		break
+	}
 	previousVersion := cfg.Version
 	normalizeConfig(&cfg, s.runtimeDir)
 	if runtime.GOOS == "windows" && previousVersion < configVersion {
@@ -315,7 +339,7 @@ func normalizeConfigForOS(cfg *AppConfig, runtimeDir string, goos string) {
 	// Retain only supported profiles when loading older configurations.
 	nodes := cfg.Nodes[:0]
 	for _, node := range cfg.Nodes {
-		if p := protocolOf(node); p == "xray" || p == "amneziawg" || p == "tsudoku" {
+		if p := protocolOf(node); p == "xray" || p == "tsudoku" {
 			nodes = append(nodes, node)
 		} else if node.ID == cfg.ActiveNodeID {
 			cfg.ActiveNodeID = ""

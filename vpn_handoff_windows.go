@@ -52,7 +52,7 @@ func serveVPNCommand(conn net.Conn, handle func(string) (vpnPeerState, error)) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var command string
-	if err := json.NewDecoder(io.LimitReader(conn, 128)).Decode(&command); err != nil {
+	if err := json.NewDecoder(io.LimitReader(conn, 256*1024)).Decode(&command); err != nil {
 		return
 	}
 	state, err := handle(command)
@@ -83,7 +83,7 @@ func contactVPNPeer(peer, command string, timeout time.Duration) (vpnPeerState, 
 	if err := json.NewEncoder(conn).Encode(command); err != nil {
 		return state, err
 	}
-	if err := json.NewDecoder(io.LimitReader(conn, 8192)).Decode(&state); err != nil {
+	if err := json.NewDecoder(io.LimitReader(conn, 256*1024)).Decode(&state); err != nil {
 		return state, err
 	}
 	if state.Error != "" {

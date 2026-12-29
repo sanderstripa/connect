@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-var AppVersion = "1.6.1"
+var AppVersion = "1.6.2"
 
 var operations sync.Mutex
 
@@ -87,11 +87,10 @@ type source struct {
 }
 
 var sources = map[string]source{
-	"tsudoku":   {"SUDOKU-ASCII/tsudoku", "tsudoku-windows-amd64.exe", []string{"tsudoku.exe"}},
-	"amneziawg": {"sanderstripa/connect", "Connect-AmneziaWG-windows-amd64.zip", []string{"awg-client.exe"}},
-	"app":       {"sanderstripa/connect", "Connect-Setup.exe", nil},
-	"xray":      {"XTLS/Xray-core", "Xray-windows-64.zip", []string{"xray.exe"}},
-	"geo":       {"Loyalsoldier/v2ray-rules-dat", "", []string{"geoip.dat", "geosite.dat"}},
+	"tsudoku": {"SUDOKU-ASCII/tsudoku", "tsudoku-windows-amd64.exe", []string{"tsudoku.exe"}},
+	"app":     {"sanderstripa/connect", "Connect-Setup.exe", nil},
+	"xray":    {"XTLS/Xray-core", "Xray-windows-64.zip", []string{"xray.exe"}},
+	"geo":     {"Loyalsoldier/v2ray-rules-dat", "", []string{"geoip.dat", "geosite.dat"}},
 }
 
 func wantedAsset(id, name string) bool {

@@ -51,6 +51,7 @@ type ReverseClientSettings struct {
 }
 
 type RoutingSettings struct {
+	SyncRevision       uint64   `json:"syncRevision,omitempty"`
 	ProxyMode          string   `json:"proxyMode"`
 	RuleURLs           []string `json:"ruleUrls"`
 	CustomRulesEnabled bool     `json:"customRulesEnabled"`
@@ -81,12 +82,12 @@ type TunSettings struct {
 }
 
 type CoreSettings struct {
-	HevBinary    string `json:"hevBinary"`
-	WorkingDir   string `json:"workingDir"`
-	LocalPort    int    `json:"localPort"`
-	AllowLAN     bool   `json:"allowLan"`
-	LogLevel     string `json:"logLevel"`
-	AutoStart    bool   `json:"autoStart"`
+	HevBinary  string `json:"hevBinary"`
+	WorkingDir string `json:"workingDir"`
+	LocalPort  int    `json:"localPort"`
+	AllowLAN   bool   `json:"allowLan"`
+	LogLevel   string `json:"logLevel"`
+	AutoStart  bool   `json:"autoStart"`
 }
 
 type ReverseForwarderSettings struct {
@@ -104,9 +105,11 @@ type PortForwardRule struct {
 }
 
 type UISettings struct {
-	Language      string `json:"language"`
-	Theme         string `json:"theme"`
-	LaunchAtLogin bool   `json:"launchAtLogin"`
+	RoutingSyncGeneration uint64 `json:"routingSyncGeneration,omitempty"`
+	SyncBrowserRouting    bool   `json:"syncBrowserRouting,omitempty"`
+	Language              string `json:"language"`
+	Theme                 string `json:"theme"`
+	LaunchAtLogin         bool   `json:"launchAtLogin"`
 }
 
 type AppConfig struct {
@@ -216,6 +219,7 @@ type RuntimeState struct {
 	Traffic           TrafficState       `json:"traffic"`
 	Kernel            KernelState        `json:"kernel"`
 	Latencies         []LatencyResult    `json:"latencies"`
+	ConnectionsError  string             `json:"connectionsError,omitempty"`
 	Connections       []ActiveConnection `json:"connections"`
 	RecentLogs        []LogEntry         `json:"recentLogs"`
 	NeedsAdmin        bool               `json:"needsAdmin"`

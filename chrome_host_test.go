@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"reflect"
 	"testing"
 )
 
@@ -13,7 +14,7 @@ func TestNativeFraming(t *testing.T) {
 		t.Fatal(e)
 	}
 	var got chromeRequest
-	if e := readNativeMessage(&buf, &got); e != nil || got != want {
+	if e := readNativeMessage(&buf, &got); e != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", got, e)
 	}
 }

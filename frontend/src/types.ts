@@ -42,6 +42,7 @@ export interface ReverseClientSettings {
 }
 
 export interface RoutingSettings {
+  syncRevision?: number
   proxyMode: ProxyMode
   ruleUrls: string[]
   customRulesEnabled: boolean
@@ -94,6 +95,7 @@ export interface PortForwardRule {
 }
 
 export interface UISettings {
+  syncBrowserRouting?: boolean
   language: string
   theme: string
   launchAtLogin: boolean
@@ -206,6 +208,7 @@ export interface RuntimeState {
   traffic: TrafficState
   kernel: KernelState
   latencies: LatencyResult[]
+  connectionsError?: string
   connections: ActiveConnection[]
   recentLogs: LogEntry[]
   needsAdmin: boolean

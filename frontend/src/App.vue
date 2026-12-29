@@ -67,13 +67,15 @@ const section = ref<Section>("menu");
 const expanded = ref(false), resizing = ref(false);
 const usage = ref<UsageDay[]>([]);
 const usageAvailable = ref(false);
+const lifetimeBytes = ref<number>();
 let usageReadAt = 0;
 async function readUsage() {
   if (Date.now() - usageReadAt < 5000) return;
   usageReadAt = Date.now();
-  try { const days = await api.getUsageHistory(7); if (Array.isArray(days)) { usage.value = days; usageAvailable.value = true; } }
-  catch { usageAvailable.value = false; }
+  try { const days = await api.getUsageHistory(0); if (Array.isArray(days)) { lifetimeBytes.value = days.reduce((sum,d)=>sum+d.rx+d.tx,0); usage.value = days.slice(-7); usageAvailable.value = true; } }
+  catch { usageAvailable.value = false; lifetimeBytes.value = undefined; }
 }
+let compactPosition: {x:number;y:number;screenId?:string} | undefined;
 async function switchMode() {
   if (resizing.value) return;
   resizing.value = true;
@@ -81,11 +83,23 @@ async function switchMode() {
     await flushSettings();
     const next = !expanded.value;
     const screen = await Window.GetScreen();
-    const width = next ? Math.max(410, Math.min(780, screen?.WorkArea?.Width || 780)) : 410;
-    const height = next ? Math.max(660, Math.min(820, screen?.WorkArea?.Height || 820)) : 660;
-    await Window.SetSize(width, height);
+    const area = screen?.WorkArea;
+    const pos = await Window.Position();
+    const width = Math.min(next ? 780 : 410, area?.Width || 780);
+    const height = Math.min(next ? 820 : 660, area?.Height || 820);
+    if (next && pos) compactPosition = {x:pos.x,y:pos.y,screenId:screen?.ID};
+    if (area && pos) {
+      const currentWidth = await Window.Width() || 410, currentHeight = await Window.Height() || 660;
+      const clamp = (v:number, start:number, length:number, size:number) => Math.max(start,Math.min(v,start+Math.max(0,length-size)));
+      const anchor = !next && compactPosition?.screenId===screen?.ID && compactPosition ? compactPosition : pos;
+      const desiredX = next && pos.x+currentWidth/2>area.X+area.Width/2 ? pos.x+currentWidth-width : anchor.x;
+      const desiredY = next && pos.y+currentHeight/2>area.Y+area.Height/2 ? pos.y+currentHeight-height : anchor.y;
+      if (!next) await Window.SetSize(width,height);
+      await Window.SetPosition(clamp(desiredX,area.X,area.Width,width),clamp(desiredY,area.Y,area.Height,height));
+    }
+    if (next || !area || !pos) await Window.SetSize(width, height);
     expanded.value = next;
-    if (next) { void readUsage(); await Window.Center(); }
+    if (next) { void readUsage(); }
     else if (page.value === "connections" || page.value === "statistics") page.value = "home";
   } catch (e) { showError(errorMessage(e)); }
   finally { resizing.value = false; }
@@ -95,7 +109,7 @@ const settingItems = computed(() => [
   {id:"appearance", icon:Palette, title:t("Оформление","Appearance"), sub:t("Тема и язык","Theme and language")},
   {id:"connection", icon:Plug, title:t("Подключение","Connection"), sub:t("Автозапуск, поведение VPN","Startup, VPN behaviour")},
   {id:"routing", icon:Route, title:t("Маршрутизация","Routing"), sub:t("Режим работы и исключения","Mode and exclusions")},
-  {id:"protocols", icon:Globe, title:t("Протоколы и компоненты","Protocols and components"), sub:"Xray, AmneziaWG, TSudoku"},
+  {id:"protocols", icon:Globe, title:t("Протоколы и компоненты","Protocols and components"), sub:"Xray, TSudoku"},
   {id:"browser", icon:Puzzle, title:t("Расширение браузера","Browser extension"), sub:"Chrome"},
   {id:"updates", icon:RefreshCw, title:t("Обновления","Updates"), sub:t("Приложение и сетевые компоненты","App and network components")},
   {id:"diagnostics", icon:FileText, title:t("Диагностика","Diagnostics"), sub:t("Журнал и проверка сети","Log and network check")},
@@ -128,7 +142,7 @@ async function checkNetwork() {
   await action(async () => {
     networkResult.value = "";
     await reload();
-    const parts = [t("TUN","TUN")+": "+(state.value?.tunRunning ? t("активен","active") : t("не активен","inactive")), "MTU: "+(config.value?.tun.mtu || "—")];
+    const parts = ["Connect VPN "+appVersion.value, t("TUN","TUN")+": "+(state.value?.tunRunning ? t("активен","active") : t("не активен","inactive")), "MTU: "+(config.value?.tun.mtu || "—")];
     if (state.value?.routeSetupError) parts.push(t("Ошибка маршрута","Route error")+": "+state.value.routeSetupError);
     if (active.value) {
       const probe = await api.probeNode(active.value.id);
@@ -167,7 +181,6 @@ const message = ref(""),
 const active = computed(() =>
   config.value?.nodes.find((n) => n.id === config.value?.activeNodeId),
 );
-const selectedProtocol = computed(() => active.value?.protocol || "unsupported");
 const language = computed(() => config.value?.ui.language === 'en' ? 'en' : 'ru');
 const english: Record<string,string> = {
   "Свернуть": "Minimize",
@@ -217,13 +230,13 @@ const english: Record<string,string> = {
   "Скопировать журнал": "Copy log",
   "НОВОЕ СОЕДИНЕНИЕ": "NEW CONNECTION",
   "Закрыть": "Close",
-  "Вставьте ссылку сервера или конфигурацию AmneziaWG (.conf).": "Paste a server link or AmneziaWG (.conf) configuration.",
+  "Вставьте ссылку сервера.": "Paste a server link.",
   "Ссылка соединения": "Connection link",
   "Название": "Name",
   "· необязательно": "· optional",
   "Мой сервер": "My server",
-  "vless://, vmess://, trojan://, tsudoku://, .conf AmneziaWG": "vless://, vmess://, trojan://, tsudoku:// or AmneziaWG .conf",
-  "Xray с xhttp · AmneziaWG .conf": "Xray with xhttp · AmneziaWG .conf",
+  "vless://, vmess://, trojan://, tsudoku://": "vless://, vmess://, trojan://, tsudoku://",
+  "Xray с xhttp · TSudoku": "Xray with xhttp · TSudoku",
   "Добавление…": "Adding…",
   "Сервер добавлен": "Server added",
   "Подписка обновлена": "Subscription updated",
@@ -338,13 +351,6 @@ async function importLink() {
     message.value = "Сервер добавлен";
   });
 }
-async function readConnectionFile(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0];
-  if (!file) return;
-  if (file.size > 1048576) { showError(language.value === 'en' ? 'Configuration exceeds 1 MB' : 'Конфигурация больше 1 МБ'); return; }
-  try { link.value = await file.text(); if (!name.value) name.value = file.name.replace(/\.conf$/i, ''); }
-  catch { showError(language.value === 'en' ? 'Cannot read configuration' : 'Не удалось прочитать конфигурацию'); }
-}
 async function select(id: string) {
   await flushSettings();
   await action(async () => {
@@ -398,7 +404,8 @@ async function openSettings() {
   void nextTick(()=>{settingsHydrating=false;});
   message.value = "";
   dismissError();
-  const c = config.value;
+  const c = await api.getConfig();
+  config.value = c;
   if (!c) return;
   draft.value = JSON.parse(JSON.stringify(c));
   section.value = "menu";
@@ -424,7 +431,7 @@ function scheduleSettings(delay = 0) {
  if(settingsTimer) clearTimeout(settingsTimer);
  settingsTimer=setTimeout(()=>{settingsTimer=undefined;settingsQueue=settingsQueue.then(()=>saveSettings());},delay);
 }
-watch(()=>[draft.value?.ui.launchAtLogin,draft.value?.core.autoStart,split.value],(_next,previous)=>{
+watch(()=>[draft.value?.ui.launchAtLogin,draft.value?.core.autoStart,draft.value?.ui.syncBrowserRouting,split.value],(_next,previous)=>{
  if(!settingsHydrating&&page.value==='settings'&&previous&&draft.value) scheduleSettings();
 });
 watch(domains,()=>{if(!settingsHydrating&&page.value==='settings'&&draft.value) scheduleSettings(450);});
@@ -455,16 +462,16 @@ async function saveSettings() {
     ];
     const c = JSON.parse(JSON.stringify(config.value)) as AppConfig;
     c.ui.launchAtLogin = draft.value.ui.launchAtLogin;
+    c.ui.syncBrowserRouting = draft.value.ui.syncBrowserRouting;
     c.core.autoStart = draft.value.core.autoStart;
     c.ui.theme = theme.value;
     c.ui.language = draft.value.ui.language;
     c.tun.enabled = true;
     c.routing.proxyMode = split.value ? "pac" : "global";
-    c.routing.ruleUrls = [];
     c.routing.customRulesEnabled = split.value;
-    c.routing.customRules = clean
-      .map((s) => "DOMAIN-SUFFIX," + s + ",DIRECT")
-      .join("\n");
+    c.routing.syncRevision = draft.value.routing.syncRevision;
+    const otherRules = (c.routing.customRules || "").split("\n").filter(s=>s.trim()&&!/^DOMAIN-SUFFIX,[^,]+,DIRECT$/i.test(s.trim()));
+    c.routing.customRules = [...otherRules,...clean.map((s) => "DOMAIN-SUFFIX," + s + ",DIRECT")].join("\n");
     if (closingToTray.value && running.value) {
       await Call.ByName("main.App.SaveConfigForNextConnection", c);
       await reload();
@@ -493,6 +500,7 @@ async function saveSettings() {
       await api.startProxy({ withTun: true });
       await reload();
     }
+    if (draft.value && config.value) draft.value.routing.syncRevision = config.value.routing.syncRevision;
     // Autosave is intentionally silent.
   } catch(e) { showError(errorMessage(e)); }
 }
@@ -507,7 +515,7 @@ async function copyLogs() {
   await action(async () => {
     const logs = await api.getLogs("", 150);
     await navigator.clipboard.writeText(
-      logs.map((l) => `${l.timestamp} ${l.level} ${l.message}`).join("\n"),
+      [`Connect VPN ${appVersion.value}`, ...logs.map((l) => `${l.timestamp} ${l.level} ${l.message}`)].join("\n"),
     );
     message.value = "Журнал скопирован";
   });
@@ -598,7 +606,7 @@ onBeforeUnmount(() => {
         <div><h1>{{page==='settings' && section!=='menu' ? settingItems.find(i=>i.id===section)?.title : page==='updates' ? t('Обновления','Updates') : navItems.find(i=>i.id===navActive)?.label}}</h1><p>{{page==='home'?t('Мониторинг подключения','Connection monitoring'):'Connect VPN'}}</p></div>
         <button class="primary" :disabled="busy || (!active && !running)" @click="toggle"><Power :size="16"/>{{running?t('Отключить','Disconnect'):t('Подключить','Connect')}}</button>
       </div>
-      <MonitorPanel v-if="expanded && ['home','connections','statistics'].includes(page)" :page="page" :state="state" :active="active" :days="usage" :usage-available="usageAvailable" :language="language" :busy="busy" @connections="navigate('connections')" @servers="navigate('servers')" @close-all="closeConnections" />
+      <MonitorPanel v-if="expanded && ['home','connections','statistics'].includes(page)" :page="page" :state="state" :active="active" :days="usage" :lifetime-bytes="lifetimeBytes" :usage-available="usageAvailable" :language="language" :busy="busy" @connections="navigate('connections')" @servers="navigate('servers')" @close-all="closeConnections" />
       <template v-else-if="page === 'home'">
         <section class="connection">
           <div class="status">
@@ -635,7 +643,7 @@ onBeforeUnmount(() => {
         <button v-else class="server-card" @click="importing = true">
           <Plus :size="22" /><span class="server-details"
             ><strong> {{ tr("Добавить соединение") }} </strong
-            ><small>Xray · AmneziaWG · TSudoku</small></span
+            ><small>Xray · TSudoku</small></span
           ><ChevronRight :size="17" />
         </button>
         <div class="traffic">
@@ -725,7 +733,7 @@ onBeforeUnmount(() => {
               /></label>
             </fieldset>
           </section>
-          <section v-if="section==='routing'" class="settings-section"><p v-if="selectedProtocol === 'amneziawg'" class="hint">{{ language === 'en' ? 'For AmneziaWG, select All traffic.' : 'Для AmneziaWG выберите Весь трафик.' }}</p>
+          <section v-if="section==='routing'" class="settings-section routing-settings">
             <fieldset :disabled="busy">
               <label class="field-label" for="routing"> {{ tr("Режим") }} </label
               ><ModeSelect v-model="split" :disabled="busy" :language="language" /><textarea
@@ -745,11 +753,11 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="running && section==='routing'" class="hint reconnect-hint"> {{ tr("Настройки подключения применятся с переподключением.") }} </p>
           <section v-if="section==='browser' && canInstallChrome" class="settings-section">
-            <button class="text-row" :disabled="busy" @click="prepareChromeExtension">
-              <Chrome :size="16" />
+            <div class="browser-install"><div class="browser-title"><Chrome :size="19"/><div><strong>{{t('Connect для Chrome','Connect for Chrome')}}</strong><p class="hint">{{t('Подключение через прокси только внутри браузера','Proxy connection inside the browser only')}}</p></div></div><button class="primary wide" :disabled="busy" @click="prepareChromeExtension">
               {{ language === 'en' ? 'Install Chrome extension' : 'Установить расширение для Chrome' }}
-              <ChevronRight :size="15" />
-            </button>
+            </button></div>
+            <label class="toggle-row"><span>{{t('Синхронизация маршрутизации','Routing synchronization')}}</span><input type="checkbox" role="switch" v-model="draft.ui.syncBrowserRouting" :disabled="busy"/><span class="switch"/></label>
+            <p class="hint">{{t('Объединяет списки исключений. Изменения системного VPN применяются при следующем подключении.','Merges exclusion lists. Changes to system VPN apply on next connection.')}}</p>
             <p v-if="chromeSetupPrepared" class="hint" role="status">
               {{ language === 'en'
                 ? 'In Chrome, enable Developer mode, select “Load unpacked” and paste the copied folder path. If already installed from this folder, click Reload.'
@@ -758,7 +766,6 @@ onBeforeUnmount(() => {
           </section>
           <section v-if="section==='protocols'" class="settings-section">
             <div class="component-line"><strong>Xray</strong><small>VLESS, VMess, Trojan</small></div>
-            <div class="component-line"><strong>AmneziaWG</strong><small>WireGuard (.conf)</small></div>
             <div class="component-line"><strong>TSudoku</strong><small>2.0</small></div>
             <button class="secondary wide" @click="openSection('updates')">{{t('Управление обновлениями','Manage updates')}}</button>
           </section>
@@ -887,19 +894,19 @@ onBeforeUnmount(() => {
             <X :size="18" />
           </button>
         </div>
-        <p class="muted"> {{ tr("Вставьте ссылку сервера или конфигурацию AmneziaWG (.conf).") }} </p>
+        <p class="muted"> {{ tr("Вставьте ссылку сервера.") }} </p>
         <form @submit.prevent="importLink">
           <label class="field-label" for="link"> {{ tr("Ссылка соединения") }} </label
           ><textarea
             id="link"
             v-model="link"
             autofocus
-            :placeholder="tr('vless://, vmess://, trojan://, tsudoku://, .conf AmneziaWG')"
+            :placeholder="tr('vless://, vmess://, trojan://, tsudoku://')"
             rows="4"
             required
             :disabled="busy"
             spellcheck="false"
-          /><label class="field-label file-picker">{{ language === 'en' ? 'Or open a .conf file' : 'Или открыть файл .conf' }}<input type="file" style="display:none" accept=".conf,text/plain" :disabled="busy" @change="readConnectionFile" /></label><label class="field-label" for="name"
+          /><label class="field-label" for="name"
             > {{ tr("Название") }} <span class="muted"> {{ tr("· необязательно") }} </span></label
           ><input
             id="name"
@@ -908,7 +915,7 @@ onBeforeUnmount(() => {
             maxlength="80"
             :disabled="busy"
           />
-          <p class="hint"> {{ tr("Xray с xhttp · AmneziaWG .conf") }} </p>
+          <p class="hint"> {{ tr("Xray с xhttp · TSudoku") }} </p>
           <div v-if="error" class="notice error" role="alert"><span class="notice-symbol" aria-hidden="true">!</span><span>{{ error }}</span></div>
           <button class="primary" :disabled="busy || !link.trim()">
             {{ busy ? tr("Добавление…") : tr("Добавить соединение") }}
