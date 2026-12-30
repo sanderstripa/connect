@@ -42,52 +42,12 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 	if _, err = os.Stat(xray); err != nil {
 		t.Fatal(err)
 	}
-	_, physical, err := nativeWindowsDefaultRoute(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dnsServer, err := fixturePhysicalDNS(physical)
-	if err != nil {
-		t.Fatal(err)
-	}
+	physical, link := startWindowsVPNFixture(t, xray)
 	t.Setenv("APPDATA", fixtureDataDir(t))
 	t.Setenv("LOCALAPPDATA", fixtureDataDir(t))
-	bridge, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer bridge.Close()
-	go func() {
-		for {
-			c, e := bridge.Accept()
-			if e != nil {
-				return
-			}
-			go servePhysicalFixtureSOCKS(c, physical, dnsServer)
-		}
-	}()
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "CONNECT traffic fixture") }))
 	defer target.Close()
-	port := unusedSwitchPort(t)
 	local := unusedSwitchPort(t)
-	uuid := "00000000-0000-4000-8000-000000000001"
-	config := map[string]any{
-		"inbounds":  []any{map[string]any{"listen": "127.0.0.1", "port": port, "protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}, "streamSettings": map[string]any{"network": "xhttp", "security": "none", "xhttpSettings": map[string]any{"path": "/transition"}}}},
-		"outbounds": []any{map[string]any{"protocol": "socks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": bridge.Addr().(*net.TCPAddr).Port}}}}},
-	}
-	file := filepath.Join(t.TempDir(), "server.json")
-	raw, _ := json.Marshal(config)
-	if err = os.WriteFile(file, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	server := NewManagedProcess("transition-server")
-	if err = server.Start(xray, []string{"run", "-config", file}, nil, filepath.Dir(file), nil); err != nil {
-		t.Fatal(err)
-	}
-	defer server.Stop(time.Second)
-	if err = waitForTCPReady(context.Background(), fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second); err != nil {
-		t.Fatal(err)
-	}
 	b, err := NewBackendWithRuntimeFS(os.DirFS(root), ".")
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +61,7 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 			t.Errorf("restore network after test: %v", e)
 		}
 	}()
-	node, err := ParseEngineLink(fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&security=none&path=%%2Ftransition", uuid, port))
+	node, err := ParseEngineLink(link)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +151,66 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 			t.Fatalf("real WebView connection check: %v", err)
 		}
 	}
+}
+
+// The packaged updater test starts the same live server in a separate
+// test process and controls its lifetime through the inherited stdin pipe.
+func TestServeWindowsVPNFixture(t *testing.T) {
+	ready := os.Getenv("CONNECT_TEST_TUN_FIXTURE_READY")
+	if ready == "" {
+		t.Skip("requires a parent updater test")
+	}
+	_, link := startWindowsVPNFixture(t, os.Getenv("CONNECT_TEST_XRAY_BIN"))
+	if err := os.WriteFile(ready, []byte(link+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func startWindowsVPNFixture(t *testing.T, xray string) (int, string) {
+	t.Helper()
+	_, physical, err := nativeWindowsDefaultRoute(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsServer, err := fixturePhysicalDNS(physical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Close() })
+	go func() {
+		for {
+			c, e := bridge.Accept()
+			if e != nil {
+				return
+			}
+			go servePhysicalFixtureSOCKS(c, physical, dnsServer)
+		}
+	}()
+	port := unusedSwitchPort(t)
+	uuid := "00000000-0000-4000-8000-000000000001"
+	config := map[string]any{
+		"inbounds":  []any{map[string]any{"listen": "127.0.0.1", "port": port, "protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}, "streamSettings": map[string]any{"network": "xhttp", "security": "none", "xhttpSettings": map[string]any{"path": "/transition"}}}},
+		"outbounds": []any{map[string]any{"protocol": "socks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": bridge.Addr().(*net.TCPAddr).Port}}}}},
+	}
+	file := filepath.Join(t.TempDir(), "server.json")
+	raw, _ := json.Marshal(config)
+	if err = os.WriteFile(file, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := NewManagedProcess("transition-server")
+	if err = server.Start(xray, []string{"run", "-config", file}, nil, filepath.Dir(file), nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Stop(time.Second) })
+	if err = waitForTCPReady(context.Background(), fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	return physical, fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&security=none&path=%%2Ftransition", uuid, port)
 }
 
 // The test server stands in for a remote VPN server. Its DNS egress must

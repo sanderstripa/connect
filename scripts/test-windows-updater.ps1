@@ -34,6 +34,10 @@ try {
  Compress-Archive $futureExe (Join-Path $future 'Connect-1.6.6-Release-x64.zip') -Force
  & ./scripts/build-connect-installer.ps1 -PayloadPath $futureExe -Version '1.6.6' -OutFile (Join-Path $future 'Connect-1.6.6-Release-x64.exe') -ExtensionPath $extension
 
+ $env:CONNECT_TEST_XRAY_BIN = (Resolve-Path runtime/bin/windows-amd64/xray.exe).Path
+ $env:CONNECT_TEST_TUN_FIXTURE_BIN = Join-Path $assets 'vpn-fixture.test.exe'
+ go test -c -o $env:CONNECT_TEST_TUN_FIXTURE_BIN ./internal/core
+ if ($LASTEXITCODE) { throw 'Windows VPN fixture build failed' }
  $env:CONNECT_TEST_UPDATE_ASSETS = $assets
  go test . -run '^TestWindowsLiveApplicationUpdate$' -count=1 -v -timeout 8m
  if ($LASTEXITCODE) { throw 'End-to-end Windows update failed' }

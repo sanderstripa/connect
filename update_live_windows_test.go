@@ -67,7 +67,11 @@ func TestWindowsLiveApplicationUpdate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			node, err := core.ParseEngineLink("vless://00000000-0000-4000-8000-000000000001@127.0.0.1:23456#Preserved%20profile")
+			link := "vless://00000000-0000-4000-8000-000000000001@127.0.0.1:23456"
+			if step.active {
+				link = liveUpdateVPNTunnel(t)
+			}
+			node, err := core.ParseEngineLink(link + "#Preserved%20profile")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -75,7 +79,7 @@ func TestWindowsLiveApplicationUpdate(t *testing.T) {
 			cfg := core.DefaultConfig(store.RuntimeDir())
 			cfg.Nodes = []core.NodeConfig{*node}
 			cfg.ActiveNodeID = node.ID
-			cfg.Routing.ProxyMode = "direct"
+			cfg.Routing.ProxyMode = "global"
 			cfg.Core.AutoStart = false
 			cfg.Tun.Enabled = true
 			cfg.UI.SyncBrowserRouting = true
@@ -197,7 +201,7 @@ func TestWindowsLiveApplicationUpdate(t *testing.T) {
 			defer next.Shutdown()
 			after := next.GetConfig()
 			if len(after.Nodes) != 1 || after.Nodes[0].ID != node.ID || after.Nodes[0].Name != node.Name ||
-				after.ActiveNodeID != node.ID || after.Routing.ProxyMode != "direct" || after.Core.AutoStart || !after.UI.SyncBrowserRouting {
+				after.ActiveNodeID != node.ID || after.Routing.ProxyMode != cfg.Routing.ProxyMode || after.Core.AutoStart || !after.UI.SyncBrowserRouting {
 				t.Fatal("profile or settings changed during update")
 			}
 			for _, day := range next.GetUsageHistory(0) {
@@ -209,6 +213,49 @@ func TestWindowsLiveApplicationUpdate(t *testing.T) {
 			t.Fatal("saved usage history missing after update")
 		})
 	}
+}
+
+func liveUpdateVPNTunnel(t *testing.T) string {
+	t.Helper()
+	binary := os.Getenv("CONNECT_TEST_TUN_FIXTURE_BIN")
+	if binary == "" {
+		t.Fatal("packaged updater requires the live Windows VPN fixture")
+	}
+	ready := filepath.Join(t.TempDir(), "vpn-link.txt")
+	cmd := exec.Command(binary, "-test.run=^TestServeWindowsVPNFixture$", "-test.v", "-test.timeout=5m")
+	cmd.Env = append(os.Environ(), "CONNECT_TEST_TUN_FIXTURE_READY="+ready)
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Windows VPN fixture: %v\n%s", err, output.String())
+			}
+		case <-time.After(5 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+			t.Errorf("Windows VPN fixture did not stop\n%s", output.String())
+		}
+	})
+	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		raw, err := os.ReadFile(ready)
+		if err == nil && bytes.HasSuffix(raw, []byte("\n")) {
+			return strings.TrimSpace(string(raw))
+		}
+	}
+	t.Fatal("Windows VPN fixture did not start")
+	return ""
 }
 
 func requireFixtureVPNActive(t *testing.T, client *networkClient) {
