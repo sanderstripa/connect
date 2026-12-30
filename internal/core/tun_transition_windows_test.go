@@ -152,6 +152,7 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 	if err := b.SetRoutingMode("global"); err != nil {
 		t.Fatal(err)
 	}
+	b.preflightTarget = ""
 	tsLink := startWindowsTSudokuFixture(t, filepath.Join(root, "windows-amd64", "tsudoku.exe"))
 	tsNode, err := ParseEngineLink(tsLink)
 	if err != nil {

@@ -49,6 +49,9 @@ func TestSwitchKeepsTunAndRollsBackFailedCore(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "switch traffic OK") }))
 	defer target.Close()
 	b.preflightTarget = target.Listener.Addr().String()
+	// This local probe verifies the remote outbound, so override loopback bypass.
+	b.cfg.Routing.CustomRulesEnabled = true
+	b.cfg.Routing.CustomRules = "IP-CIDR,127.0.0.1/32,PROXY"
 	uuid := "00000000-0000-4000-8000-000000000001"
 	xp, sp, local := unusedSwitchPort(t), unusedSwitchPort(t), unusedSwitchPort(t)
 	scratch := t.TempDir()
