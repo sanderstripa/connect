@@ -7,7 +7,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -23,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -335,17 +335,36 @@ func fixtureUpdateCertificate(t *testing.T, host string) tls.Certificate {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert := filepath.Join(t.TempDir(), "runner-update-fixture.cer")
-	if err = os.WriteFile(cert, root, 0600); err != nil {
+	// The disposable runner is elevated. Its machine store is visible to the
+	// production updater and does not prompt like the current-user Root store.
+	rootName, err := windows.UTF16PtrFromString("Root")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command("certutil.exe", "-user", "-f", "-addstore", "Root", cert).CombinedOutput(); err != nil {
-		t.Fatalf("install disposable test CA: %v %s", err, output)
+	store, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0,
+		windows.CERT_SYSTEM_STORE_LOCAL_MACHINE|windows.CERT_STORE_OPEN_EXISTING_FLAG,
+		uintptr(unsafe.Pointer(rootName)))
+	runtime.KeepAlive(rootName)
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		fingerprint := sha1.Sum(root)
-		if output, err := exec.Command("certutil.exe", "-user", "-delstore", "Root", hex.EncodeToString(fingerprint[:])).CombinedOutput(); err != nil {
-			t.Errorf("remove disposable test CA: %v %s", err, output)
+		if err := windows.CertCloseStore(store, 0); err != nil {
+			t.Errorf("close temporary certificate store handle: %v", err)
+		}
+	})
+	cert, err := windows.CertCreateCertificateContext(windows.X509_ASN_ENCODING, &root[0], uint32(len(root)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CertFreeCertificateContext(cert)
+	var installed *windows.CertContext
+	if err := windows.CertAddCertificateContextToStore(store, cert, windows.CERT_STORE_ADD_NEW, &installed); err != nil {
+		t.Fatalf("install disposable test CA: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := windows.CertDeleteCertificateFromStore(installed); err != nil {
+			t.Errorf("remove disposable test CA: %v", err)
 		}
 	})
 	return tls.Certificate{Certificate: [][]byte{raw, root}, PrivateKey: key}
