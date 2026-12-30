@@ -103,21 +103,7 @@ func TestTSudokuV2LiveTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keygen := func() map[string]string {
-		out, e := exec.Command(binary, "keygen").Output()
-		if e != nil {
-			t.Fatal(e)
-		}
-		fields := map[string]string{}
-		for _, line := range strings.Split(string(out), "\n") {
-			k, v, ok := strings.Cut(line, ":")
-			if ok {
-				fields[k] = strings.TrimSpace(v)
-			}
-		}
-		return fields
-	}
-	sk, ck := keygen(), keygen()
+	sk, ck := tsudokuFixtureKeys(t, binary), tsudokuFixtureKeys(t, binary)
 	fixture, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -272,4 +258,20 @@ func TestTSudokuV2LiveTransfer(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+}
+
+func tsudokuFixtureKeys(t *testing.T, binary string) map[string]string {
+	t.Helper()
+	out, e := exec.Command(binary, "keygen").Output()
+	if e != nil {
+		t.Fatal(e)
+	}
+	fields := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if ok {
+			fields[k] = strings.TrimSpace(v)
+		}
+	}
+	return fields
 }

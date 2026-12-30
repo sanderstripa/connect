@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,7 +67,8 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	node.LocalPort = local
-	if _, err = b.UpsertNode(*node); err != nil {
+	originalNode, err := b.UpsertNode(*node)
+	if err != nil {
 		t.Fatal(err)
 	}
 	b.cfg.Core.LocalPort = local
@@ -145,6 +147,54 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Run the same HTTPS and TUN checks with a real TSudoku server, using
+	// the physical SOCKS egress fixture for its proxy-routed traffic.
+	if err := b.SetRoutingMode("global"); err != nil {
+		t.Fatal(err)
+	}
+	tsLink := startWindowsTSudokuFixture(t, filepath.Join(root, "windows-amd64", "tsudoku.exe"))
+	tsNode, err := ParseEngineLink(tsLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := b.UpsertNode(*tsNode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = b.SetActiveNode(created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.StartProxy(StartRequest{WithTun: true}); err != nil {
+		t.Fatalf("TSudoku Windows TUN through VPN: %v; logs: %v", err, b.GetLogs("", 20))
+	}
+	if err = b.StopProxy(); err != nil {
+		t.Fatal(err)
+	}
+	cfgTS := b.GetConfig()
+	cfgTS.Routing.ProxyMode = "pac"
+	cfgTS.Routing.CustomRulesEnabled = true
+	cfgTS.Routing.CustomRules = "DOMAIN-SUFFIX,gstatic.com,DIRECT\nDOMAIN-SUFFIX,cloudflare.com,DIRECT"
+	if err = b.SaveConfigForNextConnection(cfgTS); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.StartProxy(StartRequest{WithTun: true}); err != nil {
+		t.Fatalf("TSudoku direct HTTPS through Windows TUN: %v; logs: %v", err, b.GetLogs("", 20))
+	}
+	if err = b.StopProxy(); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("TSudoku Windows TUN verified with proxy and direct HTTPS routes")
+	if err = b.SetActiveNode(originalNode.ID); err != nil {
+		t.Fatal(err)
+	}
+	cfgXray := b.GetConfig()
+	cfgXray.Routing.ProxyMode = "global"
+	cfgXray.Routing.CustomRulesEnabled = false
+	cfgXray.Routing.CustomRules = ""
+	if err = b.SaveConfigForNextConnection(cfgXray); err != nil {
+		t.Fatal(err)
+	}
+
 	// Measure the actual packaged UI button path as well, including Wails
 	// events/RPC, state refresh and the visible connected/disconnected state.
 	if os.Getenv("CONNECT_TEST_TUN_CLICKS") == "1" && !t.Failed() {
@@ -205,6 +255,31 @@ func TestServeWindowsVPNFixture(t *testing.T) {
 
 func startWindowsVPNFixture(t *testing.T, xray string) (int, string) {
 	t.Helper()
+	physical, bridge := startWindowsFixtureSOCKS(t)
+	port := unusedSwitchPort(t)
+	uuid := "00000000-0000-4000-8000-000000000001"
+	config := map[string]any{
+		"inbounds":  []any{map[string]any{"listen": "127.0.0.1", "port": port, "protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}, "streamSettings": map[string]any{"network": "xhttp", "security": "none", "xhttpSettings": map[string]any{"path": "/transition"}}}},
+		"outbounds": []any{map[string]any{"protocol": "socks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": bridge.Addr().(*net.TCPAddr).Port}}}}},
+	}
+	file := filepath.Join(t.TempDir(), "server.json")
+	raw, _ := json.Marshal(config)
+	if err := os.WriteFile(file, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := NewManagedProcess("transition-server")
+	if err := server.Start(xray, []string{"run", "-config", file}, nil, filepath.Dir(file), nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Stop(time.Second) })
+	if err := waitForTCPReady(context.Background(), fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	return physical, fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&security=none&path=%%2Ftransition", uuid, port)
+}
+
+func startWindowsFixtureSOCKS(t *testing.T) (int, net.Listener) {
+	t.Helper()
 	_, physical, err := nativeWindowsDefaultRoute(0)
 	if err != nil {
 		t.Fatal(err)
@@ -227,26 +302,28 @@ func startWindowsVPNFixture(t *testing.T, xray string) (int, string) {
 			go servePhysicalFixtureSOCKS(c, physical, dnsServer)
 		}
 	}()
-	port := unusedSwitchPort(t)
-	uuid := "00000000-0000-4000-8000-000000000001"
+	return physical, bridge
+}
+
+func startWindowsTSudokuFixture(t *testing.T, binary string) string {
+	t.Helper()
+	_, bridge := startWindowsFixtureSOCKS(t)
+	serverKeys := tsudokuFixtureKeys(t, binary)
+	clientKeys := tsudokuFixtureKeys(t, binary)
+	address := fmt.Sprintf("127.0.0.1:%d", unusedSwitchPort(t))
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.json")
 	config := map[string]any{
-		"inbounds":  []any{map[string]any{"listen": "127.0.0.1", "port": port, "protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}, "streamSettings": map[string]any{"network": "xhttp", "security": "none", "xhttpSettings": map[string]any{"path": "/transition"}}}},
-		"outbounds": []any{map[string]any{"protocol": "socks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": bridge.Addr().(*net.TCPAddr).Port}}}}},
+		"listen": address, "private-key": serverKeys["private-key"],
+		"users":    []any{map[string]any{"key": clientKeys["credential"], "alias": "ci"}},
+		"fallback": "127.0.0.1:1", "udp": "off", "outbound": "socks5://" + bridge.Addr().String(),
 	}
-	file := filepath.Join(t.TempDir(), "server.json")
-	raw, _ := json.Marshal(config)
-	if err = os.WriteFile(file, raw, 0600); err != nil {
+	if err := writeJSONFile(path, config); err != nil {
 		t.Fatal(err)
 	}
-	server := NewManagedProcess("transition-server")
-	if err = server.Start(xray, []string{"run", "-config", file}, nil, filepath.Dir(file), nil); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = server.Stop(time.Second) })
-	if err = waitForTCPReady(context.Background(), fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	return physical, fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&security=none&path=%%2Ftransition", uuid, port)
+	startSessionTestEngine(t, binary, NodeConfig{Protocol: "tsudoku"}, path, nil, address)
+	link := url.URL{Scheme: "tsudoku", User: url.UserPassword(serverKeys["public-key"], clientKeys["private-key"]), Host: address, RawQuery: "udp=off"}
+	return link.String()
 }
 
 // The test server stands in for a remote VPN server. Its DNS egress must
