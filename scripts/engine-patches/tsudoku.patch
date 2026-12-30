@@ -14,7 +14,7 @@ index 63c5d82..45cc588 100644
  			md.DestIP, md.Host = ip.String(), ""
  		}
 diff --git a/proxy/client.go b/proxy/client.go
-index 2900bab..83a1a5f 100644
+index 2900bab..4e9dfd1 100644
 --- a/proxy/client.go
 +++ b/proxy/client.go
 @@ -15,6 +15,7 @@ import (
@@ -131,25 +131,32 @@ index 2900bab..83a1a5f 100644
  				return
  			}
  			// Only the SOCKS client may use the association; fragments
-@@ -372,14 +412,22 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+@@ -372,14 +412,27 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
  				f := from
  				app.Store(&f)
  			}
 -			act, rule := c.Router.Route(a.host, a.ip)
-+			act, rule := c.routeTarget(a, true)
- 			if act == route.Reject {
- 				continue
+-			if act == route.Reject {
+-				continue
++			key := udpRoute{target: a}
++			var act route.Action
++			var rule string
++			if c.Track == nil {
++				act, rule = c.routeTarget(a, true)
++				key = udpRoute{action: act}
  			}
 -			if ways[act] == nil {
-+			key := udpRoute{action: act}
-+			if c.Track != nil {
-+				key.target = a
-+			}
 +			way := ways[key]
 +			if way != nil && way.closed.Load() {
 +				way = nil
 +			}
 +			if way == nil {
++				if c.Track != nil {
++					act, rule = c.routeTarget(a, true)
++				}
++				if act == route.Reject {
++					continue
++				}
  				var d Datagrams
  				if act == route.Direct {
 -					d, err = c.direct()
@@ -157,7 +164,7 @@ index 2900bab..83a1a5f 100644
  				} else {
  					d, err = c.OpenUDP()
  				}
-@@ -389,11 +437,21 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+@@ -389,11 +442,21 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
  				if err != nil {
  					continue
  				}
@@ -183,7 +190,7 @@ index 2900bab..83a1a5f 100644
  		}
  	}()
  	io.Copy(io.Discard, r)
-@@ -401,7 +459,16 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+@@ -401,7 +464,16 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
  }
  
  // direct opens an association of the client's own, resolving with DNS.
@@ -201,7 +208,7 @@ index 2900bab..83a1a5f 100644
  	return listenDatagrams(func(host string) (netip.Addr, error) {
  		ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
  		defer cancel()
-@@ -413,6 +480,50 @@ func (c *Client) direct() (Datagrams, error) {
+@@ -413,6 +485,50 @@ func (c *Client) direct() (Datagrams, error) {
  	})
  }
  
