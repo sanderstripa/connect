@@ -208,10 +208,26 @@ index 0000000..3fdd42f
 +func (w *connectSessionWriter) Close() error { return common.Close(w.Writer) }
 +func (w *connectSessionWriter) Interrupt()   { common.Interrupt(w.Writer) }
 diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
-index cae9735..5c97e54 100644
+index cae9735..53a744b 100644
 --- a/app/dispatcher/default.go
 +++ b/app/dispatcher/default.go
-@@ -130,8 +130,8 @@ func (*DefaultDispatcher) Type() interface{} {
+@@ -2,6 +2,7 @@ package dispatcher
+ 
+ import (
+ 	"context"
++	"net/netip"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -20,6 +21,7 @@ import (
+ 	"github.com/xtls/xray-core/features/routing"
+ 	routing_session "github.com/xtls/xray-core/features/routing/session"
+ 	"github.com/xtls/xray-core/features/stats"
++	"github.com/xtls/xray-core/internal/routepolicy"
+ 	"github.com/xtls/xray-core/transport"
+ 	"github.com/xtls/xray-core/transport/pipe"
+ )
+@@ -130,8 +132,8 @@ func (*DefaultDispatcher) Type() interface{} {
  }
  
  // Start implements common.Runnable.
@@ -222,7 +238,36 @@ index cae9735..5c97e54 100644
  }
  
  // Close implements common.Closable.
-@@ -504,5 +504,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
+@@ -477,6 +479,28 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
+ 		}
+ 	}
+ 
++	// Only the desktop's SOCKS inlet consumes Connect routing preferences.
++	if inTag == "connect-socks" {
++		var host string
++		var ip netip.Addr
++		if destination.Address.Family().IsDomain() {
++			host = destination.Address.Domain()
++		} else {
++			ip, _ = netip.AddrFromSlice(destination.Address.IP())
++		}
++		switch routepolicy.Match(host, ip, destination.Network == net.Network_UDP, uint16(destination.Port)) {
++		case "direct":
++			handler = d.ohm.GetHandler("direct")
++		case "proxy":
++			handler = d.ohm.GetHandler("proxy")
++		case "reject":
++			handler = d.ohm.GetHandler("quic-fallback")
++		}
++		if destination.Network == net.Network_UDP && destination.Port == 443 && routepolicy.BlockQUIC() &&
++			(handler == nil || handler.Tag() == "proxy") {
++			handler = d.ohm.GetHandler("quic-fallback")
++		}
++	}
+ 	if handler == nil {
+ 		handler = d.ohm.GetDefaultHandler()
+ 	}
+@@ -504,5 +528,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
  		log.Record(accessMessage)
  	}
  
@@ -274,10 +319,41 @@ index 30841b1..789394d 100644
  		return
  	}
 diff --git a/proxy/freedom/freedom.go b/proxy/freedom/freedom.go
-index 6215647..cf18491 100644
+index 6215647..1f847c3 100644
 --- a/proxy/freedom/freedom.go
 +++ b/proxy/freedom/freedom.go
-@@ -397,6 +397,9 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+@@ -26,6 +26,7 @@ import (
+ 	"github.com/xtls/xray-core/core"
+ 	"github.com/xtls/xray-core/features/policy"
+ 	"github.com/xtls/xray-core/features/stats"
++	"github.com/xtls/xray-core/internal/routepolicy"
+ 	"github.com/xtls/xray-core/proxy"
+ 	"github.com/xtls/xray-core/transport"
+ 	"github.com/xtls/xray-core/transport/internet"
+@@ -319,7 +320,7 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 	var blockedRule *FinalRule
+ 	err := retry.ExponentialBackoff(5, 100).On(func() error {
+ 		if destination.Address.Family().IsDomain() {
+-			if defaultRule != nil || len(h.finalRules) > 0 {
++			if (defaultRule != nil || len(h.finalRules) > 0) && (ob.Tag != "direct" || routepolicy.PhysicalDialer() == nil || h.usesDialerProxy) {
+ 				if strategy := h.resolveStrategy; strategy.HasStrategy() {
+ 					ips, err := internet.LookupForIP(destination.Address.Domain(), strategy, outGateway)
+ 					if err != nil { // non-force may still dial with system DNS
+@@ -363,6 +364,13 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 			}
+ 		}
+ 
++		physical := routepolicy.PhysicalDialer()
++		if ob.Tag == "direct" && physical != nil && !h.usesDialerProxy {
++			network := destination.Network.SystemString()
++			directConn, dialErr := physical.DialContext(ctx, network, net.JoinHostPort(strings.Trim(destination.Address.String(), "[]"), destination.Port.String()))
++			conn = directConn
++			return dialErr
++		}
+ 		rawConn, err := dialer.Dial(ctx, destination)
+ 		if err != nil {
+ 			return err
+@@ -397,6 +405,9 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
  		}
  	}
  	defer conn.Close()
@@ -335,6 +411,107 @@ index d68e5c4..6e30c59 100644
  				dest = &destination
  			}
  
+diff --git a/transport/internet/system_dialer.go b/transport/internet/system_dialer.go
+index f881a20..9cd559a 100644
+--- a/transport/internet/system_dialer.go
++++ b/transport/internet/system_dialer.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	go_errors "errors"
+ 	"runtime"
++	"strings"
+ 	"sync"
+ 	"syscall"
+ 	"time"
+@@ -12,6 +13,7 @@ import (
+ 	"github.com/xtls/xray-core/common/net"
+ 	"github.com/xtls/xray-core/features/dns"
+ 	"github.com/xtls/xray-core/features/outbound"
++	"github.com/xtls/xray-core/internal/routepolicy"
+ )
+ 
+ var (
+@@ -52,6 +54,17 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
+ 	errors.LogDebug(ctx, "dialing to "+dest.String())
+ 
+ 	if dest.Network == net.Network_UDP {
++		physical := routepolicy.PhysicalDialer()
++		if physical != nil && dest.Address.Family().IsDomain() {
++			ips, err := physical.Resolver.LookupIPAddr(ctx, dest.Address.Domain())
++			if err != nil {
++				return nil, err
++			}
++			if len(ips) == 0 {
++				return nil, errors.New("no physical DNS answer for ", dest.Address.Domain())
++			}
++			dest.Address = net.IPAddress(ips[0].IP)
++		}
+ 		destAddr, err := net.ResolveUDPAddr("udp", dest.NetAddr())
+ 		if err != nil {
+ 			return nil, err
+@@ -70,8 +83,13 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
+ 			}
+ 		}
+ 		var lc net.ListenConfig
+-		if sockopt != nil || len(Controllers) > 0 {
++		if sockopt != nil || len(Controllers) > 0 || physical != nil {
+ 			lc.Control = func(network, _ string, c syscall.RawConn) error {
++				if physical != nil && (sockopt == nil || sockopt.Interface == "") {
++					if err := physical.Control(network, destAddr.String(), c); err != nil {
++						return err
++					}
++				}
+ 				// ListenPacket supplies a local address; dialer controllers need the destination.
+ 				for _, ctl := range Controllers {
+ 					if err := ctl(network, destAddr.String(), c); err != nil {
+@@ -93,7 +111,14 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
+ 				return nil
+ 			}
+ 		}
+-		packetConn, err := lc.ListenPacket(ctx, srcAddr.Network(), srcAddr.String())
++		network := srcAddr.Network()
++		if physical != nil && (sockopt == nil || sockopt.Interface == "") {
++			network = "udp6"
++			if destAddr.IP.To4() != nil {
++				network = "udp4"
++			}
++		}
++		packetConn, err := lc.ListenPacket(ctx, network, srcAddr.String())
+ 		var bindErr *BindError
+ 		if err != nil && runtime.GOOS == "windows" && go_errors.As(err, &bindErr) {
+ 			// Keep dual-stack UDP when possible. If the interface cannot bind both
+@@ -142,11 +167,21 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
+ 		KeepAliveConfig: keepAliveConfig,
+ 	}
+ 
+-	if sockopt != nil || len(Controllers) > 0 {
++	physical := routepolicy.PhysicalDialer()
++	if physical != nil {
++		dialer.Resolver = physical.Resolver
++	}
++
++	if sockopt != nil || len(Controllers) > 0 || physical != nil {
+ 		if sockopt != nil && sockopt.TcpMptcp {
+ 			dialer.SetMultipathTCP(true)
+ 		}
+ 		dialer.Control = func(network, address string, c syscall.RawConn) error {
++			if physical != nil && (sockopt == nil || sockopt.Interface == "") {
++				if err := physical.Control(network, address, c); err != nil {
++					return err
++				}
++			}
+ 			for _, ctl := range Controllers {
+ 				if err := ctl(network, address, c); err != nil {
+ 					return errors.New("failed to apply external controller").Base(err)
+@@ -168,7 +203,7 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
+ 		}
+ 	}
+ 
+-	return dialer.DialContext(ctx, dest.Network.SystemString(), dest.NetAddr())
++	return dialer.DialContext(ctx, dest.Network.SystemString(), net.JoinHostPort(strings.Trim(dest.Address.String(), "[]"), dest.Port.String()))
+ }
+ 
+ func (d *DefaultSystemDialer) DestIpAddress() net.IP {
 diff --git a/transport/internet/udp/dispatcher.go b/transport/internet/udp/dispatcher.go
 index 963ce66..7ea3968 100644
 --- a/transport/internet/udp/dispatcher.go

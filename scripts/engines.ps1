@@ -19,6 +19,9 @@ function Build-ConnectEngine($name, $repository, $commit, $entrypoint) {
  # The scratch checkout may already contain the new source files from a previous build.
  git -C $source apply --index $patch
  if ($LASTEXITCODE) { throw "Cannot apply $name telemetry patch" }
+ $policy = Join-Path $source 'internal/routepolicy'
+ New-Item -ItemType Directory -Force $policy | Out-Null
+ Copy-Item (Join-Path $root 'internal/routepolicy/*.go') $policy
  Push-Location $source
  try {
   go build -trimpath -buildvcs=false -ldflags '-s -w' -o (Join-Path $out "$name.exe") $entrypoint

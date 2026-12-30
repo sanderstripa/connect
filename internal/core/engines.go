@@ -297,27 +297,13 @@ func writeEngineRuntimeConfigs(store *Store, cfg *AppConfig, node NodeConfig) (s
 			return "", "", 0, err
 		}
 		rules := []any{}
-		if cfg.Tun.Enabled && cfg.Tun.BlockQUIC {
-			rules = append(rules, map[string]any{"type": "field", "network": "udp", "port": "443", "outboundTag": "quic-fallback"})
-		}
 		if cfg.Routing.ProxyMode == "direct" {
 			rules = append(rules, map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": "direct"})
 		}
-		if cfg.Routing.CustomRulesEnabled {
-			domains := []string{}
-			for _, line := range strings.Split(cfg.Routing.CustomRules, "\n") {
-				line = strings.TrimSpace(line)
-				line = strings.TrimPrefix(line, "DOMAIN-SUFFIX,")
-				line = strings.TrimSuffix(line, ",DIRECT")
-				if line != "" {
-					domains = append(domains, "domain:"+line)
-				}
-			}
-			if len(domains) > 0 {
-				rules = append(rules, map[string]any{"type": "field", "domain": domains, "outboundTag": "direct"})
-			}
-		}
 		engine = map[string]any{"log": map[string]any{"loglevel": "warning"}, "inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": port, "tag": "connect-socks", "protocol": "socks", "settings": map[string]any{"auth": "noauth", "udp": true}}}, "outbounds": []any{engine, map[string]any{"tag": "direct", "protocol": "freedom"}, map[string]any{"tag": "quic-fallback", "protocol": "blackhole"}}, "routing": map[string]any{"domainStrategy": "AsIs", "rules": rules}}
+	}
+	if err := writeRoutePolicy(filepath.Join(dir, "route-policy.json"), cfg); err != nil {
+		return "", "", 0, err
 	}
 	configPath := filepath.Join(dir, "engine.json")
 	if e := writeJSONFile(configPath, engine); e != nil {

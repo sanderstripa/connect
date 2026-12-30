@@ -2,7 +2,8 @@ package core
 
 import (
 	"os"
- "strings"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -20,23 +21,31 @@ func TestEmptySplitListKeepsModeWithoutDefaultRules(t *testing.T) {
 		t.Fatal("empty exception list must remain selected without external rules")
 	}
 	n, e := ParseEngineLink("vless://00000000-0000-4000-8000-000000000001@example.com:443?type=tcp&security=none")
- if e != nil { t.Fatal(e) }
- path, _, _, e := writeEngineRuntimeConfigs(&Store{runtimeDir:t.TempDir()},c,*n)
+	if e != nil {
+		t.Fatal(e)
+	}
+	path, _, _, e := writeEngineRuntimeConfigs(&Store{runtimeDir: t.TempDir()}, c, *n)
 	if e != nil {
 		t.Fatal(e)
 	}
 	raw, e := os.ReadFile(path)
- if e != nil || strings.Contains(string(raw), "outboundTag") { t.Fatalf("unexpected routing: %s (%v)", raw,e) }
+	if e != nil || strings.Contains(string(raw), "outboundTag") {
+		t.Fatalf("unexpected routing: %s (%v)", raw, e)
+	}
 }
 func TestSplitListUsesOnlyExplicitExceptions(t *testing.T) {
 	c := &AppConfig{Version: 7, Routing: RoutingSettings{ProxyMode: "pac", CustomRulesEnabled: true, CustomRules: "DOMAIN-SUFFIX,hh.ru,DIRECT"}}
 	normalizeConfigForOS(c, t.TempDir(), "windows")
 	n, e := ParseEngineLink("vless://00000000-0000-4000-8000-000000000001@example.com:443?type=tcp&security=none")
- if e != nil { t.Fatal(e) }
- path, _, _, e := writeEngineRuntimeConfigs(&Store{runtimeDir:t.TempDir()},c,*n)
 	if e != nil {
 		t.Fatal(e)
 	}
-	raw, e := os.ReadFile(path)
- if e != nil || !strings.Contains(string(raw), "domain:hh.ru") { t.Fatalf("missing exception: %s (%v)",raw,e) }
+	path, _, _, e := writeEngineRuntimeConfigs(&Store{runtimeDir: t.TempDir()}, c, *n)
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, e := os.ReadFile(filepath.Join(filepath.Dir(path), "route-policy.json"))
+	if e != nil || !strings.Contains(string(raw), `"value":"hh.ru"`) {
+		t.Fatalf("missing exception: %s (%v)", raw, e)
+	}
 }

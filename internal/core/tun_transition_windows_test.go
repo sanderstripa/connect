@@ -109,6 +109,42 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 		}
 	}
 
+	// Domain exceptions must open through the real physical DNS and egress,
+	// with TUN still owning the system routes.
+	exceptions := b.GetConfig()
+	exceptions.Routing.CustomRulesEnabled = true
+	exceptions.Routing.CustomRules = "DOMAIN-SUFFIX,gstatic.com,DIRECT\nDOMAIN-SUFFIX,cloudflare.com,DIRECT"
+	if err = b.SaveConfigForNextConnection(exceptions); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.StartProxy(StartRequest{WithTun: true}); err != nil {
+		t.Fatalf("direct HTTPS through Windows TUN: %v; logs: %v", err, b.GetLogs("", 20))
+	}
+	rows6, err := nativeRoutesForFamily(windows.AF_INET6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.RLock()
+	index := b.routeState.TunIndex
+	b.mu.RUnlock()
+	var halves int
+	for _, row := range rows6 {
+		if int(row.InterfaceIndex) == index && row.DestinationPrefix.PrefixLength == 1 {
+			halves++
+		}
+	}
+	if halves != 2 {
+		t.Fatalf("Windows TUN IPv6 capture routes: %d", halves)
+	}
+	if err = b.StopProxy(); err != nil {
+		t.Fatal(err)
+	}
+	exceptions.Routing.CustomRulesEnabled = false
+	exceptions.Routing.CustomRules = ""
+	if err = b.SaveConfigForNextConnection(exceptions); err != nil {
+		t.Fatal(err)
+	}
+
 	// Measure the actual packaged UI button path as well, including Wails
 	// events/RPC, state refresh and the visible connected/disconnected state.
 	if os.Getenv("CONNECT_TEST_TUN_CLICKS") == "1" && !t.Failed() {

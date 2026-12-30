@@ -36,7 +36,7 @@ func (b *Backend) prepareTunDNSRuntime(ctx context.Context, cfg *AppConfig, loca
 	// Explicit domain exceptions must reach SOCKS as domain names. HEV MapDNS
 	// preserves that association. Returning real addresses from split DNS
 	// discards the name, so domain-only rules cannot match and default to VPN.
-	if runtime.GOOS == "windows" && cfg.Routing.CustomRulesEnabled {
+	if runtime.GOOS == "windows" {
 		return out, nil
 	}
 

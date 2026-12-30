@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"time"
 )
@@ -113,6 +114,7 @@ func (b *Backend) startSwitchedCore(ctx context.Context, plan proxyStartPlan, if
 	}
 	env = append(env, componentEnv...)
 	env = append(env, plan.sessionAPI.engineEnv(protocolOf(plan.node))...)
+	env = append(env, routePolicyEnv(plan.engineConfigPath)...)
 	env = append(env, fmt.Sprintf("SUDOKU_OUTBOUND_IFINDEX=%d", ifIndex), fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))
 	if err := b.coreProc.Start(plan.engineBinary, engineArgs(plan.node, plan.engineConfigPath, plan.localPort), env, plan.workDir, b.onCoreLog); err != nil {
 		return err
@@ -129,6 +131,8 @@ func (b *Backend) startSwitchedCore(ctx context.Context, plan proxyStartPlan, if
 	b.state.LastError = ""
 	b.trafficCache = trafficSampleState{coreTrafficFile: plan.trafficStatsFile}
 	b.sessionAPI = plan.sessionAPI
+	b.routePolicyPath = filepath.Join(filepath.Dir(plan.engineConfigPath), "route-policy.json")
+	b.routePolicyTun = plan.withTun
 	b.connections = map[string]*ActiveConnection{}
 	b.state.Connections = []ActiveConnection{}
 	b.state.ConnectionsError = ""

@@ -56,6 +56,8 @@ type Backend struct {
 	logs             []LogEntry
 	connections      map[string]*ActiveConnection
 	sessionAPI       *sessionAPI
+	routePolicyPath  string
+	routePolicyTun   bool
 	latencyByID      map[string]LatencyResult
 	trafficCache     trafficSampleState
 	runningLocalPort int
@@ -500,6 +502,7 @@ func (b *Backend) StartProxy(req StartRequest) error {
 		return componentErr
 	}
 	coreEnv = append(coreEnv, plan.sessionAPI.engineEnv(protocolOf(nodeCopy))...)
+	coreEnv = append(coreEnv, routePolicyEnv(engineCfgPath)...)
 	if withTun && runtime.GOOS == "windows" {
 		if ifIndex, werr := windowsDefaultInterfaceIndex(); werr == nil && ifIndex > 0 {
 			coreEnv = append(coreEnv, fmt.Sprintf("CONNECT_OUTBOUND_IFINDEX=%d", ifIndex))
@@ -552,6 +555,8 @@ func (b *Backend) StartProxy(req StartRequest) error {
 	b.trafficCache = trafficSampleState{}
 	b.trafficCache.coreTrafficFile = trafficStatsFile
 	b.sessionAPI = plan.sessionAPI
+	b.routePolicyPath = filepath.Join(filepath.Dir(engineCfgPath), "route-policy.json")
+	b.routePolicyTun = plan.withTun
 	b.connections = map[string]*ActiveConnection{}
 	b.state.Traffic = TrafficState{RecentBandwidth: []BandwidthSample{}}
 	b.resetKernelLatencyLocked()
@@ -1288,6 +1293,7 @@ func (b *Backend) StopProxy() error {
 	b.state.TunRunning = false
 	b.state.CoreRunning = false
 	b.sessionAPI = nil
+	b.routePolicyPath = ""
 	b.connections = map[string]*ActiveConnection{}
 	b.state.Connections = []ActiveConnection{}
 	b.tunRecovering = false

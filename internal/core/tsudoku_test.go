@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/routepolicy"
 	"golang.org/x/net/proxy"
 	"io"
 	"net"
@@ -79,27 +80,13 @@ func TestXrayTUNQUICFallbackScopedToEngine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(file)
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "route-policy.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got map[string]any
-		if json.Unmarshal(data, &got) != nil {
-			t.Fatal("invalid JSON")
-		}
-		rules := got["routing"].(map[string]any)["rules"].([]any)
-		found := false
-		for _, r := range rules {
-			rule := r.(map[string]any)
-			if rule["outboundTag"] == "quic-fallback" {
-				found = true
-				if rule["network"] != "udp" || rule["port"] != "443" {
-					t.Fatal("incorrect QUIC rule")
-				}
-			}
-		}
-		if found != tun {
-			t.Fatal("fallback must only apply in TUN mode")
+		var policy routepolicy.Config
+		if err := json.Unmarshal(data, &policy); err != nil || policy.BlockQUIC != tun {
+			t.Fatalf("incorrect runtime QUIC policy: %+v, %v", policy, err)
 		}
 	}
 }
@@ -240,6 +227,7 @@ func TestTSudokuV2LiveTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("CONNECT_ROUTE_POLICY", filepath.Join(filepath.Dir(file), "route-policy.json"))
 	launch(file)
 	if err := waitForTCPReady(ctx, local, 5*time.Second); err != nil {
 		t.Fatal(err)
@@ -274,6 +262,7 @@ func TestTSudokuV2LiveTransfer(t *testing.T) {
 		}
 	}
 	checkLiveUDP(t, local, api, "direct")
+	checkLiveIPv6PolicyReload(t, dialer, api, file, config)
 
 	select {
 	case e := <-upstreamDone:

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesired=false,desktopRunning=false,failProxyClear=false,loadedVersion='1.5.3',initialHostVersion='1.5.3',pendingUpdate=null,versionFailures=0}={}){
+function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesired=false,desktopRunning=false,failProxyClear=false,loadedVersion='1.5.3',initialHostVersion='1.5.3',pendingUpdate=null,versionFailures=0,routingDomains=null}={}){
  const storage={initialized:!cold,desired:savedDesired},local={desired:true,preferences:{theme:'dark'}},changes=[],commands=[],requests=[],listeners={};
  let hostVersion=initialHostVersion,reloads=0;
  if(pendingUpdate)local.connectPendingAppUpdate=pendingUpdate;
@@ -21,7 +21,8 @@ function harness({failedConnect=false,failedNode='',delay=0,cold=false,savedDesi
     if(m.action==='delete'){nodes=nodes.filter(n=>n.id!==m.nodeId);if(activeNodeId===m.nodeId)activeNodeId=nodes[0]?.id||'';}
     const failed=m.action==='connect'&&(failedConnect||activeNodeId===failedNode);
     if(m.action==='connect'){connected=!failed;if(connected&&m.confirmed)desktopRunning=false;}
-    p.receive({id:m.id,hostVersion,extensionVersion:m.extensionVersion,ok:!failed,error:failed?'offline':'',connected,activeNodeId,port:17991,nodes,desktopRunning});
+    const routing=routingDomains===null?{}:{routingSyncEnabled:true,routingSyncAvailable:true,routingSyncGeneration:4,routingDomains};
+    p.receive({id:m.id,hostVersion,extensionVersion:m.extensionVersion,ok:!failed,error:failed?'offline':'',connected,activeNodeId,port:17991,nodes,desktopRunning,...routing});
    },delay);
   }};listeners.port=p;return p;
  },onMessage:{addListener(fn){listeners.message=fn}},onInstalled:{addListener(){}},onStartup:{addListener(fn){listeners.startup=fn}}},
@@ -98,7 +99,23 @@ test('routing persists domains and applies exact and subdomain bypass while conn
  const h=harness();await h.send('connect');let r=await h.send({action:'routing',domains:'example.com\n*.example.org\nexample.com'});assert.equal(r.ok,true);
  const rules=h.changes.filter(c=>c[0]==='proxy').at(-1)[1].value.rules;assert.ok(rules.bypassList.includes('example.com'));assert.ok(rules.bypassList.includes('*.example.org'));assert.equal(h.local.bypassDomains.length,2);
  r=await h.send({action:'routing',domains:'example.com/path'});assert.equal(r.ok,false);assert.equal(h.local.bypassDomains.length,2);
+ const addresses=await h.send({action:'routing',domains:'192.0.2.1\n2001:db8::1'});
+ assert.equal(addresses.ok,true);
+ const bypass=h.changes.filter(c=>c[0]==='proxy').at(-1)[1].value.rules.bypassList;
+ assert.ok(bypass.includes('192.0.2.1'));
+ assert.ok(bypass.includes('[2001:db8::1]'));
+ assert.ok(!bypass.includes('*.192.0.2.1'));
  await h.send({action:'routing',domains:''});assert.equal(h.changes.filter(c=>c[0]==='proxy').at(-1)[1].value.rules.bypassList.length,3);
+});
+test('routing synchronizes while desktop owns the VPN without taking the Chrome proxy',async()=>{
+ const h=harness({desktopRunning:true,routingDomains:['app.example','browser.example','2001:db8::1']});
+ const result=await h.send({action:'routing',domains:'browser.example\n2001:db8::1'});
+ assert.equal(result.ok,true);
+ const sent=h.requests.find(request=>request.action==='sync-routing');
+ assert.deepEqual(Array.from(sent.routingSync.domains),['browser.example','2001:db8::1']);
+ assert.deepEqual(Array.from(h.local.bypassDomains),['app.example','browser.example','2001:db8::1']);
+ assert.equal(h.storage.desired,false);
+ assert.equal(h.changes.length,0);
 });
 test('deleting default removes stale preference',async()=>{const h=harness();await h.send({action:'default',nodeId:'two'});await h.send({action:'delete',nodeId:'two'});assert.equal(h.local.defaultNodeId,undefined);});
 

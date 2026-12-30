@@ -14,10 +14,38 @@ index 63c5d82..45cc588 100644
  			md.DestIP, md.Host = ip.String(), ""
  		}
 diff --git a/proxy/client.go b/proxy/client.go
-index 2900bab..9f5ea9c 100644
+index 2900bab..83a1a5f 100644
 --- a/proxy/client.go
 +++ b/proxy/client.go
-@@ -227,7 +227,11 @@ func (c *Client) connect(app net.Conn, typ string, a addr) (conn net.Conn, err e
+@@ -15,6 +15,7 @@ import (
+ 
+ 	"github.com/SUDOKU-ASCII/tsudoku/doh"
+ 	"github.com/SUDOKU-ASCII/tsudoku/internal/logs"
++	"github.com/SUDOKU-ASCII/tsudoku/internal/routepolicy"
+ 	"github.com/SUDOKU-ASCII/tsudoku/mux"
+ 	"github.com/SUDOKU-ASCII/tsudoku/route"
+ 	"github.com/SUDOKU-ASCII/tsudoku/session"
+@@ -210,13 +211,17 @@ var (
+ // type typ, as routed: on a stream through the server, directly, or not at
+ // all.
+ func (c *Client) connect(app net.Conn, typ string, a addr) (conn net.Conn, err error) {
+-	act, rule := c.Router.Route(a.host, a.ip)
++	act, rule := c.routeTarget(a, false)
+ 	switch act {
+ 	case route.Reject:
+ 		err = errReject
+ 	case route.Direct:
+ 		ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+-		conn, err = c.DNS.Dial(ctx, "tcp", a.String())
++		if dialer := routepolicy.PhysicalDialer(); dialer != nil {
++			conn, err = dialer.DialContext(ctx, "tcp", a.String())
++		} else {
++			conn, err = c.DNS.Dial(ctx, "tcp", a.String())
++		}
+ 		cancel()
+ 	default:
+ 		conn, err = c.OpenTCP(a.String())
+@@ -227,7 +232,11 @@ func (c *Client) connect(app net.Conn, typ string, a addr) (conn net.Conn, err e
  	if err != nil {
  		return nil, err
  	}
@@ -30,7 +58,7 @@ index 2900bab..9f5ea9c 100644
  }
  
  // tracked describes a connection for the tracker.
-@@ -330,14 +334,31 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+@@ -330,14 +339,31 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
  
  	peer := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
  	var app atomic.Pointer[netip.AddrPort] // where replies go
@@ -65,7 +93,7 @@ index 2900bab..9f5ea9c 100644
  			if to := app.Load(); to != nil {
  				n := copy(buf[3:], p)
  				pc.WriteToUDPAddrPort(buf[:3+n], *to)
-@@ -345,18 +366,32 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+@@ -345,18 +371,32 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
  		}
  	}
  	go func() {
@@ -103,7 +131,12 @@ index 2900bab..9f5ea9c 100644
  				return
  			}
  			// Only the SOCKS client may use the association; fragments
-@@ -376,7 +411,15 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+@@ -372,14 +412,22 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+ 				f := from
+ 				app.Store(&f)
+ 			}
+-			act, rule := c.Router.Route(a.host, a.ip)
++			act, rule := c.routeTarget(a, true)
  			if act == route.Reject {
  				continue
  			}
@@ -119,8 +152,12 @@ index 2900bab..9f5ea9c 100644
 +			if way == nil {
  				var d Datagrams
  				if act == route.Direct {
- 					d, err = c.direct()
-@@ -389,11 +432,21 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+-					d, err = c.direct()
++					d, err = c.direct(a)
+ 				} else {
+ 					d, err = c.OpenUDP()
+ 				}
+@@ -389,11 +437,21 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
  				if err != nil {
  					continue
  				}
@@ -146,6 +183,75 @@ index 2900bab..9f5ea9c 100644
  		}
  	}()
  	io.Copy(io.Discard, r)
+@@ -401,7 +459,16 @@ func (c *Client) associate(conn net.Conn, r io.Reader) error {
+ }
+ 
+ // direct opens an association of the client's own, resolving with DNS.
+-func (c *Client) direct() (Datagrams, error) {
++func (c *Client) direct(target addr) (Datagrams, error) {
++	if dialer := routepolicy.PhysicalDialer(); dialer != nil {
++		ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
++		defer cancel()
++		conn, err := dialer.DialContext(ctx, "udp", target.String())
++		if err != nil {
++			return nil, err
++		}
++		return &connectDatagrams{Conn: conn, target: target}, nil
++	}
+ 	return listenDatagrams(func(host string) (netip.Addr, error) {
+ 		ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+ 		defer cancel()
+@@ -413,6 +480,50 @@ func (c *Client) direct() (Datagrams, error) {
+ 	})
+ }
+ 
++func (c *Client) routeTarget(target addr, udp bool) (route.Action, string) {
++	switch routepolicy.Match(target.host, target.ip, udp, target.port) {
++	case "direct":
++		return route.Direct, "connect-exception"
++	case "proxy":
++		return route.Proxy, "connect-exception"
++	case "reject":
++		return route.Reject, "connect-rule"
++	}
++	action, rule := c.Router.Route(target.host, target.ip)
++	if action == route.Proxy && udp && target.port == 443 && routepolicy.BlockQUIC() {
++		return route.Reject, "connect-quic-fallback"
++	}
++	return action, rule
++}
++
++type connectDatagrams struct {
++	net.Conn
++	target addr
++	data   [mux.MaxDatagram]byte
++}
++
++func (d *connectDatagrams) ReadDatagram() ([]byte, error) {
++	n, err := d.Read(d.data[:])
++	if err != nil {
++		return nil, err
++	}
++	target := d.target
++	if remote, ok := d.RemoteAddr().(*net.UDPAddr); ok {
++		target.ip = remote.AddrPort().Addr().Unmap()
++		target.host = ""
++	}
++	return append(appendAddr(nil, target), d.data[:n]...), nil
++}
++
++func (d *connectDatagrams) WriteDatagram(packet []byte) error {
++	_, payload, err := parseAddr(packet)
++	if err != nil {
++		return err
++	}
++	_, err = d.Write(payload)
++	return err
++}
++
+ // http serves HTTP CONNECT and plain proxy requests.
+ func (c *Client) http(conn net.Conn, r *bufio.Reader) (net.Conn, error) {
+ 	req, err := http.ReadRequest(r)
 diff --git a/proxy/track.go b/proxy/track.go
 index e322c5d..6320fcb 100644
 --- a/proxy/track.go

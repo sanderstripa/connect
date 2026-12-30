@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"strconv"
-	"strings"
 )
 
 // TSudoku v2 uses URL userinfo (server public key and client private key).
@@ -122,21 +121,13 @@ func tsudokuRuntimeConfig(engine any, node NodeConfig, cfg *AppConfig, port int)
 	if config["server"] != node.ServerAddress {
 		return nil, fmt.Errorf("TSudoku: server address mismatch")
 	}
-	if cfg.Routing.CustomRulesEnabled && strings.TrimSpace(cfg.Routing.CustomRules) != "" {
-		return nil, fmt.Errorf("TSudoku 2.0: custom exceptions are not supported; disable them before connecting")
-	}
 	if cfg.Routing.ProxyMode != "global" && cfg.Routing.ProxyMode != "pac" && cfg.Routing.ProxyMode != "direct" {
 		return nil, fmt.Errorf("TSudoku: invalid routing mode")
 	}
 	config["listen"] = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	config["mode"] = cfg.Routing.ProxyMode
 	config["log"] = "warn"
-	// Don't load upstream default PAC lists in Connect's global mode.
-	// An explicit empty list disables default PAC lists (the core still applies its own ad policy).
-	if cfg.Routing.ProxyMode == "global" || cfg.Routing.ProxyMode == "direct" {
-		config["rules"] = []string{}
-	} else if len(cfg.Routing.RuleURLs) > 0 {
-		config["rules"] = cfg.Routing.RuleURLs
-	}
+	// Connect supplies PAC sources through the common route policy.
+	config["rules"] = []string{}
 	return config, nil
 }

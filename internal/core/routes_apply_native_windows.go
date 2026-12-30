@@ -55,20 +55,33 @@ func nativeIPv4(ip net.IP) windows.RawSockaddrInet {
 	a.Data[0] = binary.LittleEndian.Uint32(ip.To4())
 	return a
 }
+func nativeSockaddr(ip net.IP) windows.RawSockaddrInet {
+	if ip.To4() != nil {
+		return nativeIPv4(ip)
+	}
+	a := windows.RawSockaddrInet{Family: windows.AF_INET6}
+	copy((*windows.RawSockaddrInet6)(unsafe.Pointer(&a)).Addr[:], ip.To16())
+	return a
+}
+
 func nativeRouteRow(index int, destination net.IP, prefix uint8, gateway net.IP, metric uint32) windows.MibIpForwardRow2 {
 	var row windows.MibIpForwardRow2
 	initRoute.Call(uintptr(unsafe.Pointer(&row)))
 	row.InterfaceIndex = uint32(index)
-	row.DestinationPrefix.Prefix = nativeIPv4(destination)
+	row.DestinationPrefix.Prefix = nativeSockaddr(destination)
 	row.DestinationPrefix.PrefixLength = prefix
-	row.NextHop = nativeIPv4(gateway)
+	row.NextHop = nativeSockaddr(gateway)
 	row.Metric = metric
 	row.Protocol = windows.MIB_IPPROTO_NETMGMT
 	return row
 }
 func nativeRoutes() ([]windows.MibIpForwardRow2, error) {
+	return nativeRoutesForFamily(windows.AF_INET)
+}
+
+func nativeRoutesForFamily(family uint16) ([]windows.MibIpForwardRow2, error) {
 	var table *windows.MibIpForwardTable2
-	if err := windows.GetIpForwardTable2(windows.AF_INET, &table); err != nil {
+	if err := windows.GetIpForwardTable2(family, &table); err != nil {
 		return nil, err
 	}
 	if table == nil {
@@ -241,6 +254,36 @@ func nativeDeleteTunDefaults(index int) error {
 	}
 	return nil
 }
+
+// Two half-defaults capture global IPv6 without changing the physical
+// adapter's default route or interface metric.
+func nativeWindowsIPv6Capture(index int, enable bool) error {
+	rows, err := nativeRoutesForFamily(windows.AF_INET6)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if int(row.InterfaceIndex) == index && row.DestinationPrefix.PrefixLength == 1 &&
+			row.NextHop == nativeSockaddr(net.IPv6zero) &&
+			(row.DestinationPrefix.Prefix == nativeSockaddr(net.IPv6zero) ||
+				row.DestinationPrefix.Prefix == nativeSockaddr(net.ParseIP("8000::"))) {
+			if err := nativeRouteDelete(&row); err != nil {
+				return err
+			}
+		}
+	}
+	if !enable {
+		return nil
+	}
+	for _, prefix := range []net.IP{net.IPv6zero, net.ParseIP("8000::")} {
+		row := nativeRouteRow(index, prefix, 1, net.IPv6zero, 1)
+		if err := nativeCall(createRoute, uintptr(unsafe.Pointer(&row))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func nativeBypassExists(ctx *routeContext, ip string) (bool, error) {
 	dest := net.ParseIP(ip)
 	gw := net.ParseIP(ctx.DefaultGateway)
@@ -407,6 +450,9 @@ func setupNativeWindowsRoutes(operation context.Context, ctx *routeContext, tun 
 	if err := nativeCall(createRoute, uintptr(unsafe.Pointer(&row))); err != nil {
 		return true, err
 	}
+	if err := nativeWindowsIPv6Capture(ctx.TunIndex, true); err != nil {
+		return true, err
+	}
 	if saved.RemoveFirewall {
 		if _, err := nativeFirewallRule(ctx.WindowsFirewallRule, "add"); err != nil {
 			return true, err
@@ -450,6 +496,9 @@ func teardownNativeWindowsRoutes(ctx *routeContext, logf func(string)) error {
 		}
 	}
 	if err := nativeDeleteTunDefaults(ctx.TunIndex); err != nil {
+		return err
+	}
+	if err := nativeWindowsIPv6Capture(ctx.TunIndex, false); err != nil {
 		return err
 	}
 	if err := nativeDeleteBypass(ctx); err != nil {

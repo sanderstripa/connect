@@ -454,11 +454,16 @@ async function saveSettings() {
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean)
           .map((s) => {
-            if (/[\s/:,@*]/.test(s))
+            if (/[\s/, @*]/.test(s))
               throw new Error(tr("Укажите домены без https://, путей и пробелов"));
-            const host = new URL("https://" + s).hostname;
+            const candidate = s.includes(":") && !s.startsWith("[") ? "[" + s + "]" : s;
+            const parsed = new URL("https://" + candidate);
+            if (parsed.port || parsed.username || parsed.password || parsed.search || parsed.hash) {
+              throw new Error(tr("Некорректный домен: ") + s);
+            }
+            const host = parsed.hostname.replace(/\.$/, "");
+            if (host.startsWith("[") && host.endsWith("]")) return host.slice(1, -1);
             if (
-              !host.includes(".") ||
               host.length > 253 ||
               !host
                 .split(".")
@@ -489,7 +494,7 @@ async function saveSettings() {
     const reconnect =
       running.value &&
       (c.tun.enabled !== config.value?.tun.enabled ||
-        JSON.stringify(c.routing) !== JSON.stringify(config.value?.routing));
+        c.routing.proxyMode !== config.value?.routing.proxyMode);
     if (reconnect) await api.stopProxy();
     try {
       await api.saveConfig(c);

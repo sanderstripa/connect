@@ -69,7 +69,7 @@ func TestLiveXraySessions(t *testing.T) {
 	startSessionTestEngine(t, binary, *node, server, nil, address)
 	node.LocalPort = liveSessionPort(t)
 	cfg := DefaultConfig(dir)
-	cfg.Routing.CustomRulesEnabled, cfg.Routing.CustomRules = true, "DOMAIN-SUFFIX,localhost,DIRECT"
+	cfg.Routing.CustomRulesEnabled, cfg.Routing.CustomRules = true, "DOMAIN-SUFFIX,localhost,DIRECT\nIP-CIDR,127.0.0.0/8,PROXY"
 	file, _, _, err := writeEngineRuntimeConfigs(&Store{runtimeDir: dir}, cfg, *node)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestLiveXraySessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	local := net.JoinHostPort("127.0.0.1", strconv.Itoa(node.LocalPort))
-	startSessionTestEngine(t, binary, *node, file, api.engineEnv("xray"), local)
+	startSessionTestEngine(t, binary, *node, file, append(api.engineEnv("xray"), routePolicyEnv(file)...), local)
 
 	tcp := net.ListenConfig{}
 	listener, err := tcp.Listen(context.Background(), "tcp", "localhost:0")
@@ -122,6 +122,7 @@ func TestLiveXraySessions(t *testing.T) {
 	}
 
 	checkLiveUDP(t, local, api, "proxy")
+	checkLiveIPv6PolicyReload(t, dialer, api, file, cfg)
 }
 
 func echoSessionTCP(t *testing.T, c net.Conn, payload string) {
@@ -242,5 +243,57 @@ func checkLiveUDP(t *testing.T, local string, api *sessionAPI, route string) {
 	}
 	if _, rows, err := api.snapshot(time.Now()); err != nil || len(rows) != 0 {
 		t.Fatalf("close all left active sessions: %+v %v", rows, err)
+	}
+}
+
+func checkLiveIPv6PolicyReload(t *testing.T, dialer proxy.Dialer, api *sessionAPI, file string, original *AppConfig) {
+	t.Helper()
+	listener, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer conn.Close(); _, _ = io.Copy(conn, conn) }()
+		}
+	}()
+	cfg := *original
+	cfg.Routing.CustomRulesEnabled = true
+	path := filepath.Join(filepath.Dir(file), "route-policy.json")
+	cfg.Routing.CustomRules = "IP-CIDR6,::1/128,DIRECT"
+	if err := writeRoutePolicy(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(550 * time.Millisecond)
+	address := listener.Addr().String()
+	conn, err := dialer.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	echoSessionTCP(t, conn, "before")
+	before := findLiveSession(t, api, address, "TCP", "direct", 6)
+	cfg.Routing.CustomRules = "IP-CIDR6,::1/128,REJECT"
+	if err := writeRoutePolicy(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(550 * time.Millisecond)
+	rejected, err := dialer.Dial("tcp", address)
+	if err == nil {
+		defer rejected.Close()
+		_ = rejected.SetDeadline(time.Now().Add(2 * time.Second))
+		_, _ = io.WriteString(rejected, "blocked")
+		if _, err := rejected.Read(make([]byte, 1)); err == nil {
+			t.Fatal("new flow ignored the synchronized rejection rule")
+		}
+	}
+	echoSessionTCP(t, conn, "after")
+	if after := findLiveSession(t, api, address, "TCP", "direct", 11); after.ID != before.ID {
+		t.Fatal("routing reload replaced the active connection")
 	}
 }

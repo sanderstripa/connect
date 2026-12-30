@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 )
@@ -14,7 +15,10 @@ type RoutingSyncRequest struct {
 }
 
 func validSyncDomain(domain string) bool {
-	if len(domain) > 253 || !strings.Contains(domain, ".") {
+	if _, err := netip.ParseAddr(domain); err == nil {
+		return true
+	}
+	if len(domain) == 0 || len(domain) > 253 {
 		return false
 	}
 	for _, part := range strings.Split(domain, ".") {
@@ -29,13 +33,21 @@ func validSyncDomain(domain string) bool {
 	}
 	return true
 }
+func normalizeSyncHost(host string) string {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return ip.Unmap().String()
+	}
+	return host
+}
+
 func syncDomainSet(domains []string) (map[string]bool, error) {
 	if len(domains) > 4096 {
 		return nil, fmt.Errorf("too many routing domains")
 	}
 	result := map[string]bool{}
 	for _, domain := range domains {
-		domain = strings.ToLower(strings.TrimSpace(domain))
+		domain = normalizeSyncHost(domain)
 		if !validSyncDomain(domain) {
 			return nil, fmt.Errorf("invalid routing domain: %s", domain)
 		}
@@ -49,7 +61,7 @@ func splitSyncRules(raw string) (map[string]bool, []string) {
 	for _, line := range strings.Split(raw, "\n") {
 		parts := strings.Split(strings.TrimSpace(line), ",")
 		if len(parts) == 3 && strings.EqualFold(parts[0], "DOMAIN-SUFFIX") && strings.EqualFold(parts[2], "DIRECT") {
-			d := strings.ToLower(strings.TrimSpace(parts[1]))
+			d := normalizeSyncHost(parts[1])
 			if validSyncDomain(d) {
 				domains[d] = true
 				continue
@@ -130,6 +142,10 @@ func (b *Backend) SyncRouting(req RoutingSyncRequest) (bool, []string, uint64, e
 	next.Routing.SyncRevision++
 	// Do not change routing mode or restart an active VPN in the background.
 	if err = b.store.Save(next); err != nil {
+		return true, nil, generation, err
+	}
+	if err = b.refreshRoutePolicyLocked(next); err != nil {
+		_ = b.store.Save(b.cfg)
 		return true, nil, generation, err
 	}
 	b.cfg = next

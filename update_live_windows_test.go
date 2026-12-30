@@ -53,8 +53,8 @@ func TestWindowsLiveApplicationUpdate(t *testing.T) {
 		from, to string
 		active   bool
 	}{
-		{"1.6.4", "1.6.5", false},
-		{"1.6.5", "1.6.6", true},
+		{os.Getenv("CONNECT_TEST_UPDATE_FROM"), updates.AppVersion, false},
+		{updates.AppVersion, os.Getenv("CONNECT_TEST_UPDATE_NEXT"), true},
 	} {
 		t.Run(step.from+"_to_"+step.to, func(t *testing.T) {
 			data := t.TempDir()

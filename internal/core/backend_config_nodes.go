@@ -65,6 +65,13 @@ func (b *Backend) saveConfig(next AppConfig, applyToConnection bool) error {
 		b.mu.Unlock()
 		return err
 	}
+	if applyToConnection && wasRunning {
+		if err := b.refreshRoutePolicyLocked(&next); err != nil {
+			_ = b.store.Save(prev)
+			b.mu.Unlock()
+			return err
+		}
+	}
 	b.cfg = &next
 	b.state.ActiveNodeID = next.ActiveNodeID
 	if node := b.findNode(next.ActiveNodeID); node != nil {
@@ -99,10 +106,6 @@ func configChangeRequiresRestart(prev AppConfig, next AppConfig) bool {
 		return true
 	}
 	if !strings.EqualFold(strings.TrimSpace(prev.Routing.ProxyMode), strings.TrimSpace(next.Routing.ProxyMode)) {
-		return true
-	}
-	if prev.Routing.CustomRulesEnabled != next.Routing.CustomRulesEnabled ||
-		strings.TrimSpace(prev.Routing.CustomRules) != strings.TrimSpace(next.Routing.CustomRules) {
 		return true
 	}
 	if strings.Join(prev.Routing.RuleURLs, "\n") != strings.Join(next.Routing.RuleURLs, "\n") {
