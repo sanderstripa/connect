@@ -55,7 +55,7 @@ type Result struct {
 	Installer string `json:"installer,omitempty"`
 }
 type generation struct {
-	Build       string            `json:"build,omitempty"`
+	Build    string            `json:"build,omitempty"`
 	Disabled bool              `json:"disabled,omitempty"`
 	Version  string            `json:"version"`
 	Slot     string            `json:"slot"`
@@ -109,103 +109,7 @@ func (m *Manager) source(id string) (source, bool) {
 	return s, ok
 }
 
-var connectXrayTag = regexp.MustCompile(`^xray-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?// Package updates installs verified components into immutable, per-user slots.
-// Changing the active slot never overwrites an executable used by a connection.
-package updates
-
-import (
-	"archive/zip"
-	"bytes"
-	"context"
-	"crypto/sha256"
-	"debug/pe"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"os"
-	"path/filepath"
-	"regexp"
-	"slices"
-	"strconv"
-	"strings"
-	"sync"
-	"time"
-)
-
-var AppVersion = "1.6.9"
-
-var operations sync.Mutex
-
-type Baseline struct {
-	Executable string
-	Version    string
-	Build      string
-	Files      map[string]string
-}
-type Release struct {
-	Version    string  `json:"version"`
-	Prerelease bool    `json:"prerelease"`
-	Published  string  `json:"published"`
-	Assets     []asset `json:"-"`
-}
-type Component struct {
-	ID        string    `json:"id"`
-	Installed string    `json:"installed"`
-	Build     string    `json:"build"`
-	Previous  string    `json:"previous"`
-	Releases  []Release `json:"releases"`
-	Error     string    `json:"error"`
-	Source    string    `json:"source"`
-}
-type Result struct {
-	Version   string `json:"version"`
-	Installer string `json:"installer,omitempty"`
-}
-type generation struct {
-	Build       string            `json:"build,omitempty"`
-	Disabled bool              `json:"disabled,omitempty"`
-	Version  string            `json:"version"`
-	Slot     string            `json:"slot"`
-	Hashes   map[string]string `json:"hashes"`
-}
-type state struct {
-	Current     *generation `json:"current,omitempty"`
-	Previous    *generation `json:"previous,omitempty"`
-	Older       *generation `json:"older,omitempty"`
-	AppRollback bool        `json:"appRollback,omitempty"`
-	Pinned      bool        `json:"pinned,omitempty"`
-}
-type asset struct {
-	Name   string `json:"name"`
-	URL    string `json:"browser_download_url"`
-	Digest string `json:"digest"`
-	Size   int64  `json:"size"`
-}
-type githubRelease struct {
-	Tag        string  `json:"tag_name"`
-	Draft      bool    `json:"draft"`
-	Prerelease bool    `json:"prerelease"`
-	Published  string  `json:"published_at"`
-	Assets     []asset `json:"assets"`
-}
-type source struct {
-	repo  string
-	asset string
-	files []string
-}
-
-var sources = map[string]source{
-	"tsudoku": {"SUDOKU-ASCII/tsudoku", "tsudoku-windows-amd64.exe", []string{"tsudoku.exe"}},
-	"app":     {"sanderstripa/connect", "Connect-Setup.exe", nil},
-	"xray":    {"XTLS/Xray-core", "Xray-windows-64.zip", []string{"xray.exe"}},
-	"geo":     {"Loyalsoldier/v2ray-rules-dat", "", []string{"geoip.dat", "geosite.dat"}},
-}
-
-)
+var connectXrayTag = regexp.MustCompile(`^xray-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
 
 func wantedAsset(id, name string) bool {
 	if id == "app" {
