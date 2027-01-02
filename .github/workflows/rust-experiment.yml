@@ -19,7 +19,7 @@ jobs:
       - name: Test and compile native Rust
         working-directory: rust-experiment
         run: |
-          cargo test
+          cargo test --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -44,6 +44,7 @@ jobs:
           $core = (Resolve-Path package/core).Path
           $p = Start-Process -FilePath (Resolve-Path package/Connect-Rust-Test.exe) -ArgumentList @('--self-test', ('"' + $core + '"')) -PassThru -Wait -WindowStyle Hidden
           if ($p.ExitCode -ne 0) {
+            Get-Content "$env:LOCALAPPDATA/Connect-Rust-Test/smoke-error.txt" -ErrorAction SilentlyContinue
             Get-Content "$env:LOCALAPPDATA/Connect-Rust-Test/xray.log" -ErrorAction SilentlyContinue
             throw "Smoke test failed ($($p.ExitCode))"
           }

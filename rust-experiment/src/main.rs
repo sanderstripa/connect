@@ -9,7 +9,7 @@ struct Settings { profile:String,tun:bool,pre:bool }
 enum Work { Checked(Result<core::Release>), Downloaded(Result<PathBuf>) }
 struct App {
     root:PathBuf, settings:Settings, engine:Option<core::Engine>, current:Option<PathBuf>,
-    release:Option<core::Release>, job:Option<Receiver<Work>>, status:String
+    release:Option<core::Release>, job:Option<Receiver<Work>>, status:String, displayed_version:String
 }
 impl App{
     fn new(cc:&eframe::CreationContext<'_>)->Result<Self>{
@@ -17,12 +17,13 @@ impl App{
         let root=core::data_dir()?;
         let settings=fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or(Settings{tun:true,..Default::default()});
         let current=core::installed(&root).ok();
-        Ok(Self{root,settings,engine:None,current,release:None,job:None,status:"Готово".into()})
+        let displayed_version=current.as_ref().and_then(|p|core::binary_version(p).ok()).unwrap_or_else(||"не установлен".into());
+        Ok(Self{root,settings,engine:None,current,release:None,job:None,status:"Готово".into(),displayed_version})
     }
-    fn save(&self)->Result<()> {fs::write(self.root.join("settings.json"),serde_json::to_vec_pretty(&self.settings)?)?;Ok(())}
+    fn save_profile(&self)->Result<()> {fs::write(self.root.join("settings.json"),serde_json::to_vec_pretty(&self.settings)?)?;Ok(())}
     fn running(&mut self)->bool {self.engine.as_mut().map(|e|e.alive()).unwrap_or(false)}
     fn connect(&mut self)->Result<()>{
-        self.save()?;
+        self.save_profile()?;
         let dir=self.current.as_ref().context("Установите Xray")?;
         let c=core::config(&self.settings.profile,self.settings.tun)?;
         self.engine=Some(core::Engine::start(dir,&self.root,&c)?);
@@ -41,7 +42,7 @@ impl App{
         self.disconnect();self.current=Some(new.clone());
         let result=(||->Result<()>{if was_active{self.connect()?;}core::activate(&self.root,&new)?;Ok(())})();
         if let Err(e)=result {self.disconnect();self.current=old;if was_active{if let Err(re)=self.connect(){bail!("Update failed: {e}; reconnect failed: {re}")}}return Err(e)}
-        self.status=format!("Установлен Xray {}",core::binary_version(&new)?);self.release=None;Ok(())
+        self.displayed_version=core::binary_version(&new)?;self.status=format!("Установлен Xray {}",self.displayed_version);self.release=None;Ok(())
     }
 }
 impl eframe::App for App{
@@ -69,9 +70,9 @@ impl eframe::App for App{
             ui.add_enabled(!running&&!busy,egui::TextEdit::multiline(&mut self.settings.profile).desired_rows(5).desired_width(f32::INFINITY).hint_text("vless://…"));
             ui.add_enabled(!running&&!busy,egui::Checkbox::new(&mut self.settings.tun,"TUN (запустите от администратора)"));
             ui.small("Без TUN: SOCKS 127.0.0.1:19880. Для JSON используются его собственные параметры.");
-            if ui.button("Сохранить профиль").clicked(){self.status=match self.save(){Ok(())=>"Профиль сохранён".into(),Err(e)=>format!("Ошибка: {e:#}")};}
+            if ui.button("Сохранить профиль").clicked(){self.status=match self.save_profile(){Ok(())=>"Профиль сохранён".into(),Err(e)=>format!("Ошибка: {e:#}")};}
             ui.add_space(12.);ui.separator();ui.heading("Обновления Xray");
-            let current=self.current.as_ref().and_then(|p|core::binary_version(p).ok()).unwrap_or_else(||"не установлен".into());
+            let current=self.displayed_version.clone();
             ui.label(format!("Установлен: {current}"));
             ui.add_enabled(!busy,egui::Checkbox::new(&mut self.settings.pre,"Предварительные выпуски"));
             if ui.add_enabled(!busy,egui::Button::new("Проверить обновления")).clicked(){self.check(ctx.clone());}
@@ -101,11 +102,15 @@ fn smoke(dir:&Path)->Result<()>{
     s.write_all(&[5,1,0])?;let mut response=[0;2];s.read_exact(&mut response)?;if response!=[5,0]{bail!("SOCKS handshake failed")}
     let [a,b]=port.to_be_bytes();s.write_all(&[5,1,0,1,127,0,0,1,a,b])?;let mut reply=[0;10];s.read_exact(&mut reply)?;if reply[1]!=0{bail!("SOCKS connect failed")}
     s.write_all(b"PING")?;let mut echo=[0;4];s.read_exact(&mut echo)?;if &echo!=b"PING"{bail!("SOCKS data forwarding failed")}
-    engine.stop();fs::write(root.join("smoke-result.txt"),format!("PASS {v}: TUN config validation; live SOCKS echo; process stop"))?;Ok(())
+    engine.stop();
+    let release=core::latest(false)?;let installed=core::install(&root,&release)?;core::activate(&root,&installed)?;
+    if core::binary_version(&core::installed(&root)?)?!=release.tag_name{bail!("Official update activation failed")}
+    core::validate(&installed,&p)?;
+    fs::write(root.join("smoke-result.txt"),format!("PASS {v}: TUN config validation; live SOCKS echo; process stop; direct official update and activation {}",release.tag_name))?;Ok(())
 }
 fn main()->Result<()>{
     let args:Vec<_>=std::env::args().collect();
-    if args.get(1).map(String::as_str)==Some("--self-test"){return smoke(Path::new(args.get(2).context("Core directory required")?))}
+    if args.get(1).map(String::as_str)==Some("--self-test"){let result=smoke(Path::new(args.get(2).context("Core directory required")?));if let Err(e)=&result{if let Ok(root)=core::data_dir(){let _=fs::write(root.join("smoke-error.txt"),format!("{e:#}"));}}return result}
     let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([440.,660.]).with_min_inner_size([400.,600.]),..Default::default()};
     eframe::run_native("Connect VPN — Rust Test",options,Box::new(|cc|Ok(Box::new(App::new(cc)?)))).map_err(|e|anyhow::anyhow!("{e}"))
 }

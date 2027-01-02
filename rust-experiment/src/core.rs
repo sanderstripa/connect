@@ -1,8 +1,8 @@
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest,Sha256};
-use std::{fs, io::{Cursor, Read}, path::{Path,PathBuf}, process::{Child,Command,Stdio}, thread,time::{Duration,Instant}};
+use std::{fs, io::Cursor, path::{Path,PathBuf}, process::{Child,Command,Stdio}, thread,time::{Duration,Instant}};
 use std::os::windows::process::CommandExt;
 use url::Url;
 
@@ -103,7 +103,7 @@ pub fn config(profile:&str,tun:bool)->Result<Value>{
     let q:std::collections::HashMap<String,String>=u.query_pairs().into_owned().collect();
     let get=|k:&str,d:&str|q.get(k).cloned().unwrap_or_else(||d.to_owned());
     let protocol=u.scheme();
-    let mut settings=match protocol{
+    let settings=match protocol{
         "vless"=>json!({"vnext":[{"address":host,"port":port,"users":[{"id":decoded(u.username())?,"encryption":get("encryption","none"),"flow":get("flow","")}]}]}),
         "trojan"=>json!({"servers":[{"address":host,"port":port,"password":decoded(u.username())?}]}),
         _=>bail!("Use a VLESS/Trojan URL or a complete Xray JSON config")
