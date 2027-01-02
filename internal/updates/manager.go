@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-var AppVersion = "1.6.7"
+var AppVersion = "1.6.8"
 
 var operations sync.Mutex
 
@@ -397,6 +397,11 @@ func (m *Manager) Status(id string, check, preview bool) Component {
 	c.Source = src.repo
 	c.Installed = m.Baselines[id].Version
 	c.Build = m.Baselines[id].Build
+	// Connect-patched Xray always runs the bundled binary. Its upstream catalog
+	// is informational: never report an old independently managed slot as active.
+	if id == "xray" && c.Build == "Connect" {
+		return m.statusCatalog(c, check, preview)
+	}
 	s, e := m.readState(id)
 	if e != nil {
 		c.Error = e.Error()
@@ -437,8 +442,11 @@ func (m *Manager) Status(id string, check, preview bool) Component {
 			}
 		}
 	}
-	// A raw upstream update lacks desktop adapters. Keep its immutable slot
-	// intact, but report and run the bundled compatible baseline instead.
+	return m.statusCatalog(c, check, preview)
+}
+
+func (m *Manager) statusCatalog(c Component, check, preview bool) Component {
+	id := c.ID
 	if check {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()

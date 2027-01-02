@@ -257,3 +257,40 @@ func TestApplicationRollbackUsesCachedInstallerOffline(t *testing.T) {
 		t.Fatal("wrong cached installer")
 	}
 }
+
+func TestBundledXrayReportsUpstreamWithoutSelectingRawSlot(t *testing.T) {
+	m, releases, _ := fixture(t)
+	m.Baselines["xray"] = Baseline{Version: "v26.11.9", Build: "Connect"}
+	// A slot from a previous app version cannot override the patched bundle.
+	if err := m.save("xray", state{Current: &generation{Version: "v99", Slot: hash([]byte("old raw slot"))}}); err != nil {
+		t.Fatal(err)
+	}
+	verified := asset{Name: "Xray-windows-64.zip", Digest: "sha256:" + hash([]byte("archive"))}
+	*releases = []githubRelease{
+		{Tag: "v27.1.1", Prerelease: true, Assets: []asset{verified}},
+		{Tag: "v26.12.31", Assets: []asset{verified}},
+		{Tag: "v26.12.22", Assets: []asset{verified}},
+		{Tag: "v26.11.9", Assets: []asset{verified}},
+		{Tag: "v26.10.31", Assets: []asset{{Name: verified.Name}}},
+	}
+	unchecked := m.Status("xray", false, false)
+	if unchecked.Installed != "v26.11.9" || unchecked.Build != "Connect" || len(unchecked.Releases) != 0 || unchecked.Error != "" {
+		t.Fatalf("unexpected local status: %+v", unchecked)
+	}
+	stable := m.Status("xray", true, false)
+	if stable.Installed != "v26.11.9" || stable.Build != "Connect" || stable.Previous != "" || stable.Source != "XTLS/Xray-core" || stable.Error != "" {
+		t.Fatalf("unexpected bundled status: %+v", stable)
+	}
+	if len(stable.Releases) != 3 || stable.Releases[0].Version != "v26.12.31" || stable.Releases[1].Version != "v26.12.22" {
+		t.Fatalf("missing stable releases: %+v", stable.Releases)
+	}
+	preview := m.Status("xray", true, true)
+	if len(preview.Releases) != 4 || preview.Releases[0].Version != "v27.1.1" || !preview.Releases[0].Prerelease {
+		t.Fatalf("unexpected preview catalog: %+v", preview.Releases)
+	}
+	*releases = nil
+	empty := m.Status("xray", true, false)
+	if empty.Error == "" || empty.Installed != "v26.11.9" || len(empty.Releases) != 0 {
+		t.Fatalf("missing catalog must not claim latest: %+v", empty)
+	}
+}

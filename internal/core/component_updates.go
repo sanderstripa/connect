@@ -91,7 +91,7 @@ func (b *Backend) GetUpdateStatus(id string, check, preview bool) (updates.Compo
 		return updates.Component{}, err
 	}
 	var status updates.Component
-	if usesBundledTelemetry(m.Baselines[id]) {
+	if id != "xray" && usesBundledTelemetry(m.Baselines[id]) {
 		baseline := m.Baselines[id]
 		status = updates.Component{ID: id, Installed: baseline.Version, Build: baseline.Build, Releases: []updates.Release{{Version: baseline.Version}}}
 	} else {

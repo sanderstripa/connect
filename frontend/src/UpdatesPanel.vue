@@ -38,6 +38,8 @@ function versionKey(event:KeyboardEvent,id:string){
 }
 
 const installed=(id:string)=>items.value[id]?.installed||'';
+const bundledXray=(id:string)=>id==='xray'&&items.value[id]?.build==='Connect';
+const bundledXrayHint=()=>text('Для сохранения маршрутизации и активных соединений Xray обновляется вместе с Connect VPN.','Xray is updated with Connect VPN to preserve routing and active connections.');
 const atInstalled=(id:string)=>sameVersion(selected.value[id]||'',installed(id));
 function options(id:string):Release[] {
   const item=items.value[id]; if(!item)return [];
@@ -144,6 +146,7 @@ function actionLabel(id:string){
   }
   if(working.value===id)return operation.value==='rollback'?text('Откат…','Rolling back…'):text('Установка…','Installing…');
   if(installed(id)&&atInstalled(id))return text('Актуальная версия','Current version');
+  if(bundledXray(id))return text('С приложением','With app');
   if(direction(id)===-1)return text('Откат','Roll back');
   if(direction(id)===1)return text('Обновить','Update');
   return text('Установить','Install');
@@ -151,7 +154,7 @@ function actionLabel(id:string){
 function primary(id:string){return id==='app'&&appPhase.value==='ready'||!atInstalled(id)&&direction(id)!==-1}
 function canAct(id:string){
   if(id==='app'&&appPhase.value==='ready')return !working.value;
-  return !blocked.value&&!!target(id)&&!atInstalled(id)&&(id!=='geo'||!installed(id)||direction(id)===1);
+  return !blocked.value&&!bundledXray(id)&&!!target(id)&&!atInstalled(id)&&(id!=='geo'||!installed(id)||direction(id)===1);
 }
 async function act(id:string){
   if(!canAct(id))return;
@@ -211,8 +214,8 @@ onUnmounted(()=>{document.removeEventListener('pointerdown',outsideVersion);if(t
           </button>
         </div>
       </div>
-      <span v-if="!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id" class="current-version status-current"><Check :size="12"/>{{items[id]?.error?text('Не проверено','Not checked'):text('Актуально','Current')}}</span>
-      <button v-else class="row-action" :class="[primary(id)?'primary':'secondary',{'current-version':!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id}]" :disabled="!canAct(id)" @click="act(id)">{{actionLabel(id)}}</button>
+      <span v-if="!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id" class="current-version status-current"><Check :size="12"/>{{items[id]?.error?text('Не проверено','Not checked'):bundledXray(id)&&options(id).some(r=>compareVersion(id,r.version,installed(id))===1)?text('Установлена','Installed'):text('Актуально','Current')}}</span>
+      <button v-else class="row-action" :class="[primary(id)?'primary':'secondary',{'current-version':!!installed(id)&&atInstalled(id)&&!(id==='app'&&appPhase!=='available')&&working!==id}]" :disabled="!canAct(id)" :title="bundledXray(id)?bundledXrayHint():undefined" @click="act(id)">{{actionLabel(id)}}</button>
     </article>
     <div class="toggle-row preview-row"><span id="preview-label">{{text('Предварительные выпуски','Pre-release versions')}}</span><label class="preview-switch"><input type="checkbox" role="switch" aria-labelledby="preview-label" v-model="previews" :disabled="blocked" @change="previewChanged"><span class="switch" aria-hidden="true"/></label></div>
     <p v-if="notice" class="hint update-notice" role="status">{{notice}}</p>
