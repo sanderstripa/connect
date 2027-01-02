@@ -1,0 +1,56 @@
+name: Connect Rust experiment
+on:
+  push:
+    branches: [experiment/rust-xray]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/experiment/rust-xray'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-experiment
+      - name: Test and compile native Rust
+        working-directory: rust-experiment
+        run: |
+          cargo test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download unmodified official Xray
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod 'https://api.github.com/repos/XTLS/Xray-core/releases/tags/v26.12.31'
+          $asset = $release.assets | Where-Object name -eq 'Xray-windows-64.zip'
+          if (!$asset.digest -or !$asset.browser_download_url) { throw 'Official archive or digest missing' }
+          Invoke-WebRequest $asset.browser_download_url -OutFile xray.zip
+          $actual = (Get-FileHash xray.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("sha256:$actual" -ne $asset.digest) { throw 'SHA-256 mismatch' }
+          New-Item -ItemType Directory -Force package/core | Out-Null
+          Expand-Archive xray.zip -DestinationPath package/core
+          if (!(Test-Path package/core/xray.exe)) { throw 'Official executable missing' }
+          if (!(Test-Path package/core/wintun.dll)) { throw 'Official Wintun DLL missing' }
+          Copy-Item rust-experiment/target/release/connect-rust-test.exe package/Connect-Rust-Test.exe
+          Copy-Item rust-experiment/README.md package/README.md
+      - name: Exercise actual Xray and validate TUN config
+        shell: pwsh
+        run: |
+          $core = (Resolve-Path package/core).Path
+          $p = Start-Process -FilePath (Resolve-Path package/Connect-Rust-Test.exe) -ArgumentList @('--self-test', ('"' + $core + '"')) -PassThru -Wait -WindowStyle Hidden
+          if ($p.ExitCode -ne 0) {
+            Get-Content "$env:LOCALAPPDATA/Connect-Rust-Test/xray.log" -ErrorAction SilentlyContinue
+            throw "Smoke test failed ($($p.ExitCode))"
+          }
+          Get-Content "$env:LOCALAPPDATA/Connect-Rust-Test/smoke-result.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Connect-Rust-Test-x64
+          path: package/
+          retention-days: 14
+          if-no-files-found: error
