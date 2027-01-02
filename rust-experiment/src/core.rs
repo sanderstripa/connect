@@ -115,7 +115,17 @@ pub fn config(profile:&str,tun:bool)->Result<Value>{
         "tcp"|"raw"=>{if get("headerType","none")=="http"{stream["tcpSettings"]=json!({"header":{"type":"http","request":{"path":[get("path","/")],"headers":{"Host":[get("host",host)]}}}})}},
         "ws"=>stream["wsSettings"]=json!({"path":get("path","/"),"headers":{"Host":get("host",host)}}),
         "grpc"=>stream["grpcSettings"]=json!({"serviceName":get("serviceName",""),"multiMode":get("mode","")=="multi","authority":get("authority","")}),
-        "xhttp"|"splithttp"=>stream["xhttpSettings"]=json!({"path":get("path","/"),"host":get("host",""),"mode":get("mode","auto")}),
+        "xhttp"|"splithttp"=>{
+            let mut x=json!({"path":get("path","/"),"host":get("host",""),"mode":get("mode","auto")});
+            // Preserve the full official XHTTP extra object (padding, obfuscation, xmux, downloadSettings, etc.).
+            if let Some(raw)=q.get("extra").filter(|s|!s.is_empty()){
+                let mut extra:Value=serde_json::from_str(raw).context("Invalid XHTTP extra JSON")?;
+                if !extra.is_object(){bail!("XHTTP extra must be an object")}
+                if !extra["xPaddingBytes"].is_string(){if let Some(v)=q.get("x_padding_bytes"){extra["xPaddingBytes"]=json!(v);}}
+                x["extra"]=extra;
+            }else if let Some(v)=q.get("x_padding_bytes").or_else(||q.get("xPaddingBytes")){x["xPaddingBytes"]=json!(v);}
+            stream["xhttpSettings"]=x;
+        },
         "httpupgrade"=>stream["httpupgradeSettings"]=json!({"path":get("path","/"),"host":get("host","")}),
         _=>bail!("Unsupported URL transport; import full Xray JSON")
     }
@@ -124,17 +134,18 @@ pub fn config(profile:&str,tun:bool)->Result<Value>{
         "tls"=>{let mut tls=json!({"serverName":get("sni",host),"fingerprint":get("fp","chrome")});
             if let Some(alpn)=q.get("alpn"){tls["alpn"]=json!(alpn.split(',').collect::<Vec<_>>())} stream["tlsSettings"]=tls;},
         "reality"=>{let key=get("pbk","");if key.is_empty(){bail!("REALITY public key missing")}
-            stream["realitySettings"]=json!({"serverName":get("sni",host),"fingerprint":get("fp","chrome"),"publicKey":key,"shortId":get("sid",""),"spiderX":get("spx","/")});},
+            stream["realitySettings"]=json!({"serverName":get("sni",host),"fingerprint":get("fp","chrome"),"publicKey":key,"shortId":get("sid",""),"spiderX":get("spx","/")});
+            if let Some(v)=q.get("mldsa65Verify").or_else(||q.get("pqv")){stream["realitySettings"]["mldsa65Verify"]=json!(v);}},
         _=>bail!("Unsupported security; use full Xray JSON")
     }
-    let mut inbounds=vec![json!({"tag":"socks","listen":"127.0.0.1","port":19880,"protocol":"socks","settings":{"udp":true},"sniffing":{"enabled":true,"destOverride":["http","tls","quic"]}})];
+    let mut inbounds=vec![json!({"tag":"socks","listen":"127.0.0.1","port":19880,"protocol":"socks","settings":{"udp":true},"sniffing":{"enabled":true,"destOverride":["http","tls","quic"]}}),json!({"tag":"http","listen":"127.0.0.1","port":19881,"protocol":"http","settings":{},"sniffing":{"enabled":true,"destOverride":["http","tls"]}})];
     if tun {inbounds.push(json!({"tag":"tun","protocol":"tun","settings":{
         "name":"ConnectRustTest","mtu":1500,"gateway":["172.30.250.1/30","fd00:ca:fe::1/64"],
         "dns":["1.1.1.1","2606:4700:4700::1111"],
         "autoSystemRoutingTable":["0.0.0.0/0","::/0"],"autoOutboundsInterface":"auto",
         "autoSystemWfpBlockLeak":["dns","misconfigtun"]
     },"sniffing":{"enabled":true,"destOverride":["http","tls","quic"]}}));}
-    Ok(json!({"log":{"loglevel":"warning"},"inbounds":inbounds,"outbounds":[{"tag":"proxy","protocol":protocol,"settings":settings,"streamSettings":stream}]}))
+    Ok(json!({"log":{"loglevel":"info"},"inbounds":inbounds,"outbounds":[{"tag":"proxy","protocol":protocol,"settings":settings,"streamSettings":stream}]}))
 }
 pub fn validate(dir:&Path,path:&Path)->Result<()>{
     let o=Command::new(dir.join("xray.exe")).args(["run","-test","-config"]).arg(path).current_dir(dir).creation_flags(CREATE_NO_WINDOW).output()?;
@@ -170,6 +181,7 @@ impl Drop for Engine{fn drop(&mut self){self.stop();}}
 #[cfg(test)]
 mod tests{
     use super::*;
-    #[test]fn vless(){let c=config("vless://00000000-0000-4000-8000-000000000001@example.com:443?security=reality&pbk=abc&sid=12&type=tcp&flow=xtls-rprx-vision",true).unwrap();assert_eq!(c["inbounds"][1]["protocol"],"tun");assert_eq!(c["outbounds"][0]["streamSettings"]["realitySettings"]["publicKey"],"abc");}
+    #[test]fn vless(){let c=config("vless://00000000-0000-4000-8000-000000000001@example.com:443?security=reality&pbk=abc&sid=12&type=tcp&flow=xtls-rprx-vision",true).unwrap();assert_eq!(c["inbounds"][2]["protocol"],"tun");assert_eq!(c["outbounds"][0]["streamSettings"]["realitySettings"]["publicKey"],"abc");}
+    #[test]fn xhttp_extra(){let c=config("vless://00000000-0000-4000-8000-000000000001@example.com:443?security=reality&pbk=abc&sid=12&type=xhttp&mode=stream-one&extra=%7B%22xPaddingBytes%22%3A%22100-1000%22%2C%22xPaddingObfsMode%22%3Atrue%7D",false).unwrap();let x=&c["outbounds"][0]["streamSettings"]["xhttpSettings"];assert_eq!(x["mode"],"stream-one");assert_eq!(x["extra"]["xPaddingBytes"],"100-1000");assert_eq!(x["extra"]["xPaddingObfsMode"],true);assert_eq!(c["inbounds"][1]["port"],19881);}
     #[test]fn bad(){assert!(config("http://example.com:1",false).is_err());}
 }

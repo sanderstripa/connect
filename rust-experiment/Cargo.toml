@@ -1,6 +1,6 @@
 [package]
 name = "connect-rust-test"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 
 [dependencies]
@@ -14,4 +14,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 url = "2"
 semver = "1"
 percent-encoding = "2"
-windows-sys = { version = "0.59", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+windows-sys = { version = "0.59", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Networking_WinInet"] }
+
+winreg = "0.55"
