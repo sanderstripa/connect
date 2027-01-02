@@ -16,6 +16,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-experiment
+          cache-on-failure: true
       - name: Test and compile native Rust
         working-directory: rust-experiment
         run: |

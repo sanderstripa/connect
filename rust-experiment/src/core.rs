@@ -63,10 +63,10 @@ pub fn install(root:&Path,r:&Release)->Result<PathBuf>{
     fs::create_dir_all(&stage)?;
     let result=(||->Result<PathBuf>{
         let mut archive=zip::ZipArchive::new(Cursor::new(bytes))?;
-        for name in ["xray.exe","wintun.dll","geoip.dat","geosite.dat","LICENSE","README.md"]{
+        for name in ["xray.exe","wintun.dll","geoip.dat","geosite.dat","LICENSE","LICENSE-Wintun","README.md"]{
             match archive.by_name(name){
                 Ok(mut entry)=>{if entry.size()>150_000_000{bail!("Oversized archive entry")}; let mut f=fs::File::create(stage.join(name))?;std::io::copy(&mut entry,&mut f)?;}
-                Err(_) if name=="LICENSE"||name=="README.md"=>{},
+                Err(_) if name=="LICENSE"||name=="LICENSE-Wintun"||name=="README.md"=>{},
                 Err(e)=>return Err(e.into())
             }
         }
@@ -104,8 +104,8 @@ pub fn config(profile:&str,tun:bool)->Result<Value>{
     let get=|k:&str,d:&str|q.get(k).cloned().unwrap_or_else(||d.to_owned());
     let protocol=u.scheme();
     let settings=match protocol{
-        "vless"=>json!({"vnext":[{"address":host,"port":port,"users":[{"id":decoded(u.username())?,"encryption":get("encryption","none"),"flow":get("flow","")}]}]}),
-        "trojan"=>json!({"servers":[{"address":host,"port":port,"password":decoded(u.username())?}]}),
+        "vless"=>json!({"address":host,"port":port,"id":decoded(u.username())?,"encryption":get("encryption","none"),"flow":get("flow","")}),
+        "trojan"=>json!({"address":host,"port":port,"password":decoded(u.username())?}),
         _=>bail!("Use a VLESS/Trojan URL or a complete Xray JSON config")
     };
     if protocol=="vless" && u.username().is_empty(){bail!("Missing VLESS ID")}
