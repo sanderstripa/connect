@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"strings"
 	"path/filepath"
 	"testing"
 )
@@ -258,39 +260,81 @@ func TestApplicationRollbackUsesCachedInstallerOffline(t *testing.T) {
 	}
 }
 
-func TestBundledXrayReportsUpstreamWithoutSelectingRawSlot(t *testing.T) {
-	m, releases, _ := fixture(t)
-	m.Baselines["xray"] = Baseline{Version: "v26.11.9", Build: "Connect"}
+func TestPatchedXrayInstallRestartAndRollback(t *testing.T) {
+	m, releases, files := fixture(t)
+	exe := executable(t)
+	if verifyExecutable(exe) != nil {
+		t.Skip("Windows executable test")
+	}
+	baselineBytes, updatedBytes := exe, exe
+	updatedVersion := "v26.12.31"
+	real := os.Getenv("CONNECT_TEST_XRAY_UPDATE_BIN") != ""
+	if real {
+		if tag := os.Getenv("CONNECT_TEST_XRAY_UPDATE_VERSION"); tag != "" { updatedVersion = tag }
+		var err error
+		baselineBytes, err = os.ReadFile(os.Getenv("CONNECT_TEST_XRAY_BASELINE_BIN"))
+		if err != nil { t.Fatal(err) }
+		updatedBytes, err = os.ReadFile(os.Getenv("CONNECT_TEST_XRAY_UPDATE_BIN"))
+		if err != nil { t.Fatal(err) }
+	}
+	baseline := filepath.Join(t.TempDir(), "xray.exe")
+	if err := os.WriteFile(baseline, baselineBytes, 0600); err != nil { t.Fatal(err) }
+	m.Baselines["xray"] = Baseline{Version: "v26.11.9", Build: "Connect", Files: map[string]string{"xray.exe": baseline}}
 	// A slot from a previous app version cannot override the patched bundle.
 	if err := m.save("xray", state{Current: &generation{Version: "v99", Slot: hash([]byte("old raw slot"))}}); err != nil {
 		t.Fatal(err)
 	}
-	verified := asset{Name: "Xray-windows-64.zip", Digest: "sha256:" + hash([]byte("archive"))}
+	archive := zipFiles(t, []string{"xray.exe"}, updatedBytes)
+	(*files)["/patched.zip"] = archive
+	patched := asset{Name: connectXrayAsset, URL: m.api + "/patched.zip", Size: int64(len(archive)), Digest: "sha256:" + hash(archive)}
+	raw := asset{Name: "Xray-windows-64.zip", URL: m.api + "/raw.zip", Size: int64(len(archive)), Digest: "sha256:" + hash(archive)}
 	*releases = []githubRelease{
-		{Tag: "v27.1.1", Prerelease: true, Assets: []asset{verified}},
-		{Tag: "v26.12.31", Assets: []asset{verified}},
-		{Tag: "v26.12.22", Assets: []asset{verified}},
-		{Tag: "v26.11.9", Assets: []asset{verified}},
-		{Tag: "v26.10.31", Assets: []asset{{Name: verified.Name}}},
+		{Tag: updatedVersion, Assets: []asset{raw}},
+		{Tag: "v99", Assets: []asset{patched}}, // wrong tag namespace
+		{Tag: "xray-v27.1.1", Prerelease: true, Assets: []asset{patched}},
+		{Tag: "xray-" + updatedVersion, Assets: []asset{patched}},
+		{Tag: "xray-v26.12.22", Assets: []asset{patched}},
 	}
 	unchecked := m.Status("xray", false, false)
 	if unchecked.Installed != "v26.11.9" || unchecked.Build != "Connect" || len(unchecked.Releases) != 0 || unchecked.Error != "" {
 		t.Fatalf("unexpected local status: %+v", unchecked)
 	}
 	stable := m.Status("xray", true, false)
-	if stable.Installed != "v26.11.9" || stable.Build != "Connect" || stable.Previous != "" || stable.Source != "XTLS/Xray-core" || stable.Error != "" {
-		t.Fatalf("unexpected bundled status: %+v", stable)
-	}
-	if len(stable.Releases) != 3 || stable.Releases[0].Version != "v26.12.31" || stable.Releases[1].Version != "v26.12.22" {
-		t.Fatalf("missing stable releases: %+v", stable.Releases)
+	if stable.Installed != "v26.11.9" || stable.Previous != "" || stable.Source != "sanderstripa/connect" || stable.Error != "" ||
+		len(stable.Releases) != 2 || stable.Releases[0].Version != updatedVersion || stable.Releases[1].Version != "v26.12.22" {
+		t.Fatalf("missing compatible stable releases: %+v", stable)
 	}
 	preview := m.Status("xray", true, true)
-	if len(preview.Releases) != 4 || preview.Releases[0].Version != "v27.1.1" || !preview.Releases[0].Prerelease {
+	if len(preview.Releases) != 3 || preview.Releases[0].Version != "v27.1.1" {
 		t.Fatalf("unexpected preview catalog: %+v", preview.Releases)
 	}
-	*releases = nil
-	empty := m.Status("xray", true, false)
-	if empty.Error == "" || empty.Installed != "v26.11.9" || len(empty.Releases) != 0 {
-		t.Fatalf("missing catalog must not claim latest: %+v", empty)
+	if _, err := m.Install("xray", "v99"); err == nil { t.Fatal("unapproved package accepted") }
+	if _, err := m.Install("xray", updatedVersion); err != nil { t.Fatal(err) }
+	reloaded := New(m.Root, m.Baselines)
+	installed := reloaded.Status("xray", false, false)
+	if installed.Installed != updatedVersion || installed.Previous != "v26.11.9" || installed.Build != "Connect" {
+		t.Fatalf("updated slot not active: %+v", installed)
+	}
+	path, err := reloaded.Resolve("xray", "xray.exe", baseline)
+	if err != nil || path == baseline { t.Fatalf("updated executable not resolved: %s %v", path, err) }
+	if real {
+		out, err := exec.Command(path, "version").CombinedOutput()
+		if err != nil || !strings.Contains(string(out), strings.TrimPrefix(updatedVersion, "v")) { t.Fatalf("updated Xray launch: %s %v", out, err) }
+	}
+	if _, err := reloaded.Rollback("xray"); err != nil { t.Fatal(err) }
+	restore := reloaded.Status("xray", false, false)
+	if restore.Installed != "v26.11.9" || restore.Previous != updatedVersion || restore.Build != "Connect" {
+		t.Fatalf("old version not restored: %+v", restore)
+	}
+	path, err = reloaded.Resolve("xray", "xray.exe", baseline)
+	if err != nil { t.Fatal(err) }
+	if real {
+		out, err := exec.Command(path, "version").CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "26.11.9") { t.Fatalf("restored Xray launch: %s %v", out, err) }
+	}
+	*releases = []githubRelease{{Tag: "v27.1.2", Assets: []asset{raw}}}
+	pending := m.Status("xray", true, false)
+	if pending.Error == "" || pending.Installed != "v26.11.9" || len(pending.Releases) != 0 {
+		t.Fatalf("unpackaged upstream must not be installable: %+v", pending)
 	}
 }

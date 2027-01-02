@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-var AppVersion = "1.6.8"
+var AppVersion = "1.6.9"
 
 var operations sync.Mutex
 
@@ -55,6 +55,7 @@ type Result struct {
 	Installer string `json:"installer,omitempty"`
 }
 type generation struct {
+	Build       string            `json:"build,omitempty"`
 	Disabled bool              `json:"disabled,omitempty"`
 	Version  string            `json:"version"`
 	Slot     string            `json:"slot"`
@@ -92,6 +93,119 @@ var sources = map[string]source{
 	"xray":    {"XTLS/Xray-core", "Xray-windows-64.zip", []string{"xray.exe"}},
 	"geo":     {"Loyalsoldier/v2ray-rules-dat", "", []string{"geoip.dat", "geosite.dat"}},
 }
+
+const connectXrayAsset = "Connect-Xray-windows-64.zip"
+
+func (m *Manager) patchedXray(id string) bool {
+	return id == "xray" && m.Baselines[id].Build == "Connect"
+}
+
+func (m *Manager) source(id string) (source, bool) {
+	s, ok := sources[id]
+	if ok && m.patchedXray(id) {
+		s.repo = "sanderstripa/connect"
+		s.asset = connectXrayAsset
+	}
+	return s, ok
+}
+
+var connectXrayTag = regexp.MustCompile(`^xray-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?// Package updates installs verified components into immutable, per-user slots.
+// Changing the active slot never overwrites an executable used by a connection.
+package updates
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"debug/pe"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+var AppVersion = "1.6.9"
+
+var operations sync.Mutex
+
+type Baseline struct {
+	Executable string
+	Version    string
+	Build      string
+	Files      map[string]string
+}
+type Release struct {
+	Version    string  `json:"version"`
+	Prerelease bool    `json:"prerelease"`
+	Published  string  `json:"published"`
+	Assets     []asset `json:"-"`
+}
+type Component struct {
+	ID        string    `json:"id"`
+	Installed string    `json:"installed"`
+	Build     string    `json:"build"`
+	Previous  string    `json:"previous"`
+	Releases  []Release `json:"releases"`
+	Error     string    `json:"error"`
+	Source    string    `json:"source"`
+}
+type Result struct {
+	Version   string `json:"version"`
+	Installer string `json:"installer,omitempty"`
+}
+type generation struct {
+	Build       string            `json:"build,omitempty"`
+	Disabled bool              `json:"disabled,omitempty"`
+	Version  string            `json:"version"`
+	Slot     string            `json:"slot"`
+	Hashes   map[string]string `json:"hashes"`
+}
+type state struct {
+	Current     *generation `json:"current,omitempty"`
+	Previous    *generation `json:"previous,omitempty"`
+	Older       *generation `json:"older,omitempty"`
+	AppRollback bool        `json:"appRollback,omitempty"`
+	Pinned      bool        `json:"pinned,omitempty"`
+}
+type asset struct {
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+type githubRelease struct {
+	Tag        string  `json:"tag_name"`
+	Draft      bool    `json:"draft"`
+	Prerelease bool    `json:"prerelease"`
+	Published  string  `json:"published_at"`
+	Assets     []asset `json:"assets"`
+}
+type source struct {
+	repo  string
+	asset string
+	files []string
+}
+
+var sources = map[string]source{
+	"tsudoku": {"SUDOKU-ASCII/tsudoku", "tsudoku-windows-amd64.exe", []string{"tsudoku.exe"}},
+	"app":     {"sanderstripa/connect", "Connect-Setup.exe", nil},
+	"xray":    {"XTLS/Xray-core", "Xray-windows-64.zip", []string{"xray.exe"}},
+	"geo":     {"Loyalsoldier/v2ray-rules-dat", "", []string{"geoip.dat", "geosite.dat"}},
+}
+
+)
 
 func wantedAsset(id, name string) bool {
 	if id == "app" {
@@ -221,12 +335,16 @@ func (m *Manager) fetchCatalog(ctx context.Context, endpoint string) ([]byte, er
 }
 
 func (m *Manager) catalog(ctx context.Context, id string, preview bool) ([]Release, error) {
-	s, ok := sources[id]
+	s, ok := m.source(id)
 	if !ok {
 		return nil, errors.New("unknown component")
 	}
+	return m.catalogFrom(ctx, id, s, preview, m.patchedXray(id))
+}
+
+func (m *Manager) catalogFrom(ctx context.Context, id string, s source, preview, patched bool) ([]Release, error) {
 	pageSize := "30"
-	if id == "app" {
+	if id == "app" || patched {
 		pageSize = "100"
 	}
 	data, e := m.fetchCatalog(ctx, m.api+"/repos/"+s.repo+"/releases?per_page="+pageSize)
@@ -245,6 +363,12 @@ func (m *Manager) catalog(ctx context.Context, id string, preview bool) ([]Relea
 		}
 		valid := true
 		version := r.Tag
+		if patched {
+			if !connectXrayTag.MatchString(version) {
+				continue
+			}
+			version = strings.TrimPrefix(version, "xray-")
+		}
 		required := []string{s.asset}
 		if id == "geo" {
 			required = s.files
@@ -292,6 +416,18 @@ func (m *Manager) readState(id string) (state, error) {
 	}
 	var s state
 	e = json.Unmarshal(b, &s)
+	if e == nil && m.patchedXray(id) {
+		// Slots installed by older releases contain unmodified upstream cores.
+		// Ignore them without deleting any files; only Connect builds may run.
+		if s.Current != nil && s.Current.Build != "Connect" {
+			s = state{}
+		} else if s.Previous != nil && s.Previous.Build != "Connect" {
+			s.Previous = nil
+		}
+		if s.Older != nil && s.Older.Build != "Connect" {
+			s.Older = nil
+		}
+	}
 	return s, e
 }
 func (m *Manager) slot(id string, g *generation) (string, error) {
@@ -389,7 +525,7 @@ func (m *Manager) Resolve(id, name, fallback string) (string, error) {
 }
 func (m *Manager) Status(id string, check, preview bool) Component {
 	c := Component{ID: id, Releases: []Release{}}
-	src, ok := sources[id]
+	src, ok := m.source(id)
 	if !ok {
 		c.Error = "unknown component"
 		return c
@@ -397,11 +533,6 @@ func (m *Manager) Status(id string, check, preview bool) Component {
 	c.Source = src.repo
 	c.Installed = m.Baselines[id].Version
 	c.Build = m.Baselines[id].Build
-	// Connect-patched Xray always runs the bundled binary. Its upstream catalog
-	// is informational: never report an old independently managed slot as active.
-	if id == "xray" && c.Build == "Connect" {
-		return m.statusCatalog(c, check, preview)
-	}
 	s, e := m.readState(id)
 	if e != nil {
 		c.Error = e.Error()
@@ -412,7 +543,7 @@ func (m *Manager) Status(id string, check, preview bool) Component {
 	} else {
 		if s.Current != nil {
 			c.Installed = s.Current.Version
-			c.Build = ""
+			c.Build = s.Current.Build
 			if s.Current.Disabled {
 				c.Installed = ""
 			}
@@ -466,6 +597,25 @@ func (m *Manager) statusCatalog(c Component, check, preview bool) Component {
 			c.Releases = r
 			if len(r) == 0 {
 				c.Error = "No compatible verified packages published"
+			}
+			if m.patchedXray(id) {
+				// Show an explicit check error when upstream is newer but the
+				// compatibility pipeline has not published an installable build.
+				upstream, upstreamErr := m.catalogFrom(ctx, id, sources[id], false, false)
+				if upstreamErr != nil && c.Error == "" {
+					c.Error = upstreamErr.Error()
+				} else if len(upstream) > 0 && newerVersion(upstream[0].Version, c.Installed) {
+					available := false
+					for _, release := range r {
+						if release.Version == upstream[0].Version || newerVersion(release.Version, upstream[0].Version) {
+							available = true
+							break
+						}
+					}
+					if !available {
+						c.Error = "Upstream Xray " + upstream[0].Version + " is awaiting a verified Connect build"
+					}
+				}
 			}
 		}
 	}
@@ -566,6 +716,11 @@ func (m *Manager) save(id string, s state) error {
 func (m *Manager) store(id, version string, files map[string][]byte) (*generation, error) {
 	hashes := map[string]string{}
 	identity := version
+	build := ""
+	if m.patchedXray(id) {
+		build = "Connect"
+		identity += ":" + build
+	}
 	for _, name := range requiredFiles(id) {
 		b, ok := files[name]
 		if !ok {
@@ -581,7 +736,7 @@ func (m *Manager) store(id, version string, files map[string][]byte) (*generatio
 		hashes[name] = hash(b)
 		identity += name + hashes[name]
 	}
-	g := &generation{Version: version, Slot: hash([]byte(identity)), Hashes: hashes}
+	g := &generation{Version: version, Build: build, Slot: hash([]byte(identity)), Hashes: hashes}
 	dir, _ := m.slot(id, g)
 	if m.validate(id, g) == nil {
 		return g, nil
@@ -642,10 +797,10 @@ func (m *Manager) Install(id, version string) (Result, error) {
 	if selected == nil {
 		return Result{}, errors.New("release no longer available; check again")
 	}
-	src := sources[id]
+	src, _ := m.source(id)
 	files := map[string][]byte{}
 	for _, a := range selected.Assets {
-		wanted := wantedAsset(id, a.Name)
+		wanted := a.Name == src.asset || (id == "app" && wantedAsset(id, a.Name))
 		if id == "geo" {
 			wanted = a.Name == "geoip.dat" || a.Name == "geosite.dat"
 		}

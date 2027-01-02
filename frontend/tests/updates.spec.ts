@@ -117,21 +117,24 @@ test('updates show installed versions, preview releases, per-component updates a
    for(const row of await page.locator('.update-row').all()){await row.scrollIntoViewIfNeeded();await expect(row).toBeInViewport();}
  }
  await page.setViewportSize({width:410,height:660});
- // The patched engine reports real upstream versions but cannot be replaced
- // by an unpatched package. App updates remain available independently.
+ // Verified Connect-patched Xray releases are independently installable.
+ // Updating and rolling back do not require a Connect application release.
  bundledXray=true;versions.xray='v26.11.9';previous.xray='';
  catalog.xray=[{version:'v26.12.31',prerelease:false},{version:'v26.12.22',prerelease:false},{version:'v26.11.9',prerelease:false}];
  const previousUpdates=calls.filter(c=>c.method==='UpdateComponent').length;
  await refresh.click();await expect(refresh).toBeEnabled();
  await expect(select).toContainText('v26.12.31');
  await expect(x.getByText('Установлена: v26.11.9',{exact:true})).toBeVisible();
- await expect(x.getByRole('button',{name:'С приложением',exact:true})).toBeDisabled();
+ await expect(x.getByRole('button',{name:'Обновить',exact:true})).toBeEnabled();
  expect((await versionTexts(select)).join(' ')).toContain('v26.12.22');
- await chooseVersion(select,'v26.12.22');
- await expect(x.getByRole('button',{name:'С приложением',exact:true})).toBeDisabled();
+ await x.getByRole('button',{name:'Обновить',exact:true}).click();
+ await expect(x.getByText('Актуально',{exact:true})).toBeVisible();
+ await expect(select).toContainText('v26.12.31');
+ expect(calls.filter(c=>c.method==='UpdateComponent')).toHaveLength(previousUpdates+1);
  await chooseVersion(select,'v26.11.9');
- await expect(x.getByText('Установлена',{exact:true})).toBeVisible();
- expect(calls.filter(c=>c.method==='UpdateComponent')).toHaveLength(previousUpdates);
+ await x.getByRole('button',{name:'Откат',exact:true}).click();
+ await expect(select).toContainText('v26.12.31');
+ expect((await versionTexts(select)).join(' ')).toContain('v26.11.9 · установлена');
  await chooseVersion(app.getByRole('combobox'),'v1.5.4');
  await app.getByRole('button',{name:'Обновить',exact:true}).click();
  await expect(app.getByRole('button',{name:'Загрузка…'})).toBeDisabled();

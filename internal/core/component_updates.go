@@ -112,13 +112,17 @@ func (b *Backend) UpdateComponent(id, version string) (updates.Result, error) {
 	if e != nil {
 		return updates.Result{}, e
 	}
-	if usesBundledTelemetry(m.Baselines[id]) {
+	if id != "xray" && usesBundledTelemetry(m.Baselines[id]) {
 		return updates.Result{}, fmt.Errorf("Update this engine with Connect VPN to retain active connection telemetry")
 	}
 	if id == "app" && running {
 		return updates.Result{}, fmt.Errorf("Disconnect VPN before updating the application")
 	}
-	return m.Install(id, version)
+	result, err := m.Install(id, version)
+	if err != nil || id != "xray" {
+		return result, err
+	}
+	return b.applyXrayChange(m, result)
 }
 func (b *Backend) RollbackComponent(id string) (updates.Result, error) {
 	b.mu.Lock()
@@ -128,20 +132,47 @@ func (b *Backend) RollbackComponent(id string) (updates.Result, error) {
 	if e != nil {
 		return updates.Result{}, e
 	}
-	if usesBundledTelemetry(m.Baselines[id]) {
+	if id != "xray" && usesBundledTelemetry(m.Baselines[id]) {
 		return updates.Result{}, fmt.Errorf("This engine is bundled with Connect VPN")
 	}
 	if id == "app" && running {
 		return updates.Result{}, fmt.Errorf("Disconnect VPN before updating the application")
 	}
-	return m.Rollback(id)
+	result, err := m.Rollback(id)
+	if err != nil || id != "xray" {
+		return result, err
+	}
+	return b.applyXrayChange(m, result)
+}
+
+// Component slots are immutable: a failed restart can restore the previous
+// selection without overwriting an executable or losing user configuration.
+func (b *Backend) applyXrayChange(m *updates.Manager, result updates.Result) (updates.Result, error) {
+	b.mu.Lock()
+	node := b.findNode(b.state.ActiveNodeID)
+	restart := b.state.Running && node != nil && protocolOf(*node) == "xray"
+	req := StartRequest{WithTun: b.state.TunRunning}
+	b.mu.Unlock()
+	if !restart {
+		return result, nil
+	}
+	if err := b.RestartProxy(req); err != nil {
+		if _, rollbackErr := m.Rollback("xray"); rollbackErr != nil {
+			return updates.Result{}, fmt.Errorf("Xray restart failed: %v; rollback failed: %w", err, rollbackErr)
+		}
+		if restoreErr := b.StartProxy(req); restoreErr != nil {
+			return updates.Result{}, fmt.Errorf("Xray restart failed: %v; previous core restored but connection failed: %w", err, restoreErr)
+		}
+		return updates.Result{}, fmt.Errorf("Xray restart failed; previous core restored: %w", err)
+	}
+	return result, nil
 }
 func (b *Backend) resolveComponentLocked(id, name, fallback string) (string, error) {
 	m, e := b.updateManagerForLocked(id)
 	if e != nil {
 		return "", e
 	}
-	if usesBundledTelemetry(m.Baselines[id]) {
+	if id != "xray" && usesBundledTelemetry(m.Baselines[id]) {
 		// Older app versions may have selected an unmodified upstream core.
 		// Keep its slot on disk for users who roll back the application.
 		return fallback, nil

@@ -5,11 +5,33 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
 permissions:
   contents: read
 jobs:
+  check_xray:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          tag=$(gh api repos/XTLS/Xray-core/releases/latest --jq .tag_name)
+          if gh release view "xray-$tag" --json assets --jq '.assets[].name' | grep -Fxq 'Connect-Xray-windows-64.zip'; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
   build:
-    if: "!contains(github.event.head_commit.message, '[verified-promotion]')"
+    needs: check_xray
+    if: ${{ always() && !contains(github.event.head_commit.message, '[verified-promotion]') && (github.event_name != 'schedule' || needs.check_xray.outputs.needed == 'true') }}
     permissions:
       contents: write
     runs-on: windows-latest
@@ -28,6 +50,44 @@ jobs:
         id: appbuild
         shell: pwsh
         run: ./scripts/build-windows.ps1
+      - name: Build current compatible Xray component
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Future app releases do not depend on upstream compatibility; scheduled
+          # jobs check and publish later engine releases independently.
+          if ($env:GITHUB_EVENT_NAME -ne 'schedule' -and $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -and (Get-Content .github/release-version -Raw).Trim() -ne 'v1.6.9') { return }
+          $tag = gh api repos/XTLS/Xray-core/releases/latest --jq .tag_name
+          if ($LASTEXITCODE -or $tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Cannot resolve stable Xray version' }
+          $ref = gh api "repos/XTLS/Xray-core/git/ref/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Cannot resolve stable Xray source' }
+          $object = $ref.object
+          while ($object.type -eq 'tag') {
+            $annotated = gh api "repos/XTLS/Xray-core/git/tags/$($object.sha)" | ConvertFrom-Json
+            if ($LASTEXITCODE) { throw 'Cannot resolve annotated Xray tag' }
+            $object = $annotated.object
+          }
+          if ($object.type -ne 'commit' -or $object.sha -notmatch '^[a-f0-9]{40}$') { throw 'Invalid Xray source commit' }
+          $dir = Join-Path $env:RUNNER_TEMP 'connect-xray-update'
+          ./scripts/engines.ps1 -XrayOnly -XrayCommit $object.sha -XrayPatch 'xray-v26.12.31.patch' -OutputDirectory $dir
+          $bin = Join-Path $dir 'xray.exe'
+          $reported = & $bin version | Select-Object -First 1
+          if ($LASTEXITCODE -or $reported -notmatch "^Xray\s+$([regex]::Escape($tag.TrimStart('v')))(\s|$)") { throw "Unexpected Xray version: $reported" }
+          $env:CONNECT_TEST_XRAY_UPDATE_VERSION = $tag
+          $env:CONNECT_TEST_XRAY_UPDATE_BIN = $bin
+          $env:CONNECT_TEST_XRAY_BASELINE_BIN = (Resolve-Path runtime/bin/windows-amd64/xray.exe).Path
+          $env:CONNECT_TEST_XRAY_BIN = $bin
+          go test ./internal/updates -run '^TestPatchedXrayInstallRestartAndRollback$' -count=1 -v
+          if ($LASTEXITCODE) { throw 'Real component installation/rollback failed' }
+          go test ./internal/core -run '^(TestLiveXraySessions|TestXrayRuntimeFlatSettings)$' -count=1 -v
+          if ($LASTEXITCODE) { throw 'Updated Xray runtime or telemetry failed' }
+          $archive = Join-Path $dir 'Connect-Xray-windows-64.zip'
+          Compress-Archive -LiteralPath @($bin,(Join-Path $dir 'Xray-LICENSE.txt')) -DestinationPath $archive -Force
+          "CONNECT_TEST_XRAY_UPDATE_VERSION=$tag" | Add-Content $env:GITHUB_ENV
+          "CONNECT_TEST_XRAY_UPDATE_BIN=$bin" | Add-Content $env:GITHUB_ENV
+          "CONNECT_XRAY_RELEASE_ARCHIVE=$archive" | Add-Content $env:GITHUB_ENV
+          "CONNECT_XRAY_SOURCE_COMMIT=$($object.sha)" | Add-Content $env:GITHUB_ENV
       - name: Verify Xray runtime compatibility with bundled and updated cores
         shell: pwsh
         run: |
@@ -152,6 +212,19 @@ jobs:
         if: always() && steps.tunbudget.outcome != 'success'
         shell: pwsh
         run: throw 'Real Windows TUN acceptance failed; release is blocked'
+      - name: Publish independently installable Xray
+        if: success() && env.CONNECT_XRAY_RELEASE_ARCHIVE != '' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag="xray-$env:CONNECT_TEST_XRAY_UPDATE_VERSION"
+          if ($tag -notmatch '^xray-v\d+\.\d+\.\d+$') { throw 'Invalid Xray package tag' }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Host "Verified Xray package $tag already published"; exit 0 }
+          $notes="Connect-compatible Xray $env:CONNECT_TEST_XRAY_UPDATE_VERSION, upstream commit $env:CONNECT_XRAY_SOURCE_COMMIT. Verified Windows install, rollback, TCP/UDP telemetry and live TUN."
+          gh release create $tag $env:CONNECT_XRAY_RELEASE_ARCHIVE --target $env:GITHUB_SHA --latest=false --title "Connect Xray $env:CONNECT_TEST_XRAY_UPDATE_VERSION" --notes $notes
+          if ($LASTEXITCODE) { throw 'Xray package publication failed' }
       - name: Publish verified release
         if: success() && github.event_name == 'push'
         shell: pwsh

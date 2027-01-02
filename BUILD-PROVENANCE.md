@@ -12,3 +12,5 @@
 
 Release assets are unsigned. SHA256 checksums accompany the release.
 - Connect VPN 1.6.5 builds Xray v26.11.9 (commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`) and TSudoku v2.0.0 (commit `853aaf6ea9e3bf03cf75402841efc94bb65f7e95`) from upstream source with the connection telemetry changes in `scripts/engine-patches`.
+
+- Connect VPN 1.6.9 retains v26.11.9 as its bundled fallback and independently builds Xray v26.12.31 from upstream commit `b1ed35bdafa1625a8764fe8df95009fc66df0841` using `scripts/engine-patches/xray-v26.12.31.patch`. Component packages are published separately only after Windows tests pass.

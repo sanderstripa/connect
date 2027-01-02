@@ -20,6 +20,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/SUDOKU-ASCII/sudoku-desktop/internal/updates"
 	"golang.org/x/sys/windows"
 )
 
@@ -76,6 +77,9 @@ func TestLiveWindowsTunTransitionBudget(t *testing.T) {
 	b.cfg.Tun.Enabled = true
 	b.cfg.Routing.ProxyMode = "global"
 	b.Startup(context.Background())
+	if updated := os.Getenv("CONNECT_TEST_XRAY_UPDATE_BIN"); updated != "" {
+		verifyLiveXraySlotChange(t, b, xray, updated)
+	}
 	for _, mode := range []string{"global", "pac"} {
 		if err = b.SetRoutingMode(mode); err != nil {
 			t.Fatal(err)
@@ -452,4 +456,54 @@ func fixtureDataDir(t *testing.T) string {
 		}
 	})
 	return dir
+}
+
+// Exercise the exact immutable slot layout with a live TUN connection, using
+// both real binaries. The updates package independently verifies download,
+// checksum, archive installation and persistence of these same slots.
+func verifyLiveXraySlotChange(t *testing.T, b *Backend, baseline, updated string) {
+	t.Helper()
+	if err := b.StartProxy(StartRequest{WithTun: true}); err != nil { t.Fatal(err) }
+	oldPID := b.coreProc.PID()
+	b.mu.Lock()
+	m, err := b.updateManagerLocked()
+	b.mu.Unlock()
+	if err != nil { t.Fatal(err) }
+	version := os.Getenv("CONNECT_TEST_XRAY_UPDATE_VERSION")
+	if version == "" { t.Fatal("missing Xray update version") }
+	makeSlot := func(src, ver string) (map[string]any, string) {
+		t.Helper()
+		digest, err := fileSHA256(src)
+		if err != nil { t.Fatal(err) }
+		dir := filepath.Join(m.Root, "xray", digest)
+		if err = os.MkdirAll(dir, 0700); err != nil { t.Fatal(err) }
+		dest := filepath.Join(dir, "xray.exe")
+		if err = copyFileAtomic(src, dest, 0755); err != nil { t.Fatal(err) }
+		return map[string]any{"version": ver, "build": "Connect", "slot": digest, "hashes": map[string]string{"xray.exe": digest}}, dest
+	}
+	previous, previousPath := makeSlot(baseline, "v26.11.9")
+	current, currentPath := makeSlot(updated, version)
+	raw, err := json.Marshal(map[string]any{"current": current, "previous": previous})
+	if err != nil { t.Fatal(err) }
+	if err = os.WriteFile(filepath.Join(m.Root, "xray", "active.json"), raw, 0600); err != nil { t.Fatal(err) }
+	verify := func(want string, pid int) {
+		t.Helper()
+		state := b.GetState()
+		b.coreProc.mu.RLock()
+		path := ""
+		if b.coreProc.cmd != nil { path = b.coreProc.cmd.Path }
+		b.coreProc.mu.RUnlock()
+		if !state.Running || !state.TunRunning || !state.CoreRunning || path != want || b.coreProc.PID() == pid {
+			t.Fatalf("managed Xray transition failed: path=%s want=%s state=%+v", path, want, state)
+		}
+	}
+	if _, err = b.applyXrayChange(m, updates.Result{Version: version}); err != nil { t.Fatal(err) }
+	verify(currentPath, oldPID)
+	pid := b.coreProc.PID()
+	if _, err = b.RollbackComponent("xray"); err != nil { t.Fatal(err) }
+	verify(previousPath, pid)
+	pid = b.coreProc.PID()
+	if _, err = b.RollbackComponent("xray"); err != nil { t.Fatal(err) }
+	verify(currentPath, pid)
+	if err = b.StopProxy(); err != nil { t.Fatal(err) }
 }

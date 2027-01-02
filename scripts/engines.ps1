@@ -1,8 +1,9 @@
+param([switch]$XrayOnly, [string]$XrayCommit='676eaf66f8f05d4d558ee7a74b4736623d3feeb9', [string]$XrayPatch='xray.patch', [string]$OutputDirectory='')
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$out=Join-Path $root 'runtime/bin/windows-amd64'
+$out=if($OutputDirectory){ $OutputDirectory } else { Join-Path $root 'runtime/bin/windows-amd64' }
 New-Item -ItemType Directory -Force $out | Out-Null
-function Build-ConnectEngine($name, $repository, $commit, $entrypoint) {
+function Build-ConnectEngine($name, $repository, $commit, $entrypoint, $patchName="$name.patch") {
  $source = Join-Path $root ".tmp/connect-engine-$name-$commit"
  if (!(Test-Path (Join-Path $source '.git'))) {
   New-Item -ItemType Directory -Force $source | Out-Null
@@ -15,7 +16,7 @@ function Build-ConnectEngine($name, $repository, $commit, $entrypoint) {
  if ($LASTEXITCODE) { throw "Cannot fetch $name source" }
  git -C $source checkout --force --detach $commit
  if ($LASTEXITCODE) { throw "Cannot check out $name source" }
- $patch = Join-Path $PSScriptRoot "engine-patches/$name.patch"
+ $patch = Join-Path $PSScriptRoot "engine-patches/$patchName"
  # The scratch checkout may already contain the new source files from a previous build.
  git -C $source apply --index $patch
  if ($LASTEXITCODE) { throw "Cannot apply $name telemetry patch" }
@@ -33,7 +34,8 @@ function Build-ConnectEngine($name, $repository, $commit, $entrypoint) {
  Copy-Item -LiteralPath (Join-Path $source 'LICENSE') -Destination (Join-Path $out $licenseName)
 }
 $env:CGO_ENABLED = '0'
-Build-ConnectEngine 'xray' 'https://github.com/XTLS/Xray-core.git' '676eaf66f8f05d4d558ee7a74b4736623d3feeb9' './main'
+Build-ConnectEngine 'xray' 'https://github.com/XTLS/Xray-core.git' $XrayCommit './main' $XrayPatch
+if($XrayOnly){return}
 Build-ConnectEngine 'tsudoku' 'https://github.com/SUDOKU-ASCII/tsudoku.git' '853aaf6ea9e3bf03cf75402841efc94bb65f7e95' './cmd/tsudoku'
 $scratch = Join-Path $root '.tmp/connect-geo'
 New-Item -ItemType Directory -Force $scratch | Out-Null

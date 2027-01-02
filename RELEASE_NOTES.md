@@ -1,5 +1,6 @@
-# Connect VPN 1.6.8
+# Connect VPN 1.6.9
 
-- Xray update checks now query the official upstream release catalog, including v26.12.22 and v26.12.31, rather than returning only the bundled version.
-- Distinguish the installed Connect-patched engine from available upstream versions. Unpatched binaries cannot replace the bundled Xray; engine updates require a compatible Connect VPN release to preserve routing and active-connection telemetry.
-- The bundled engine, VPN runtime, installer layout and other component update paths are unchanged.
+- Independently installs and rolls back verified Connect-compatible Xray engine packages, starting with Xray v26.12.31. The installed v26.11.9 remains available as a fallback.
+- Automatically restarts an active Xray VPN after installation or rollback; failed starts restore the previous engine selection.
+- Releases compatible Xray packages independently of the desktop app. A scheduled compatibility pipeline checks stable upstream releases and only publishes builds after Windows runtime, telemetry, TUN and update tests pass.
+- Preserves routing, TCP/UDP connection monitoring, profiles, other component updates and the existing installer.
