@@ -146,3 +146,5 @@ html[data-product="connect"] #languageStep .ribbon {
 html[data-product="connect"] .shell > header,
 html[data-product="connect"] .shell > footer { position: relative; z-index: 2; }
 html[data-product="connect"][data-theme="light"] .shell > footer { border-top-color: #dbdddf; }
+
+html[data-product="connect"] .tools { margin-right: -34px; }

@@ -1,5 +1,4 @@
-# Connect VPN 1.6.6
+# Connect VPN 1.6.7
 
-- Xray и TSudoku используют общую интерпретацию системных правил и исключений. Исключения для доменов и адресов согласованы с Chrome.
-- Прямые подключения Windows используют физический сетевой интерфейс и его DNS. Системный TUN обрабатывает IPv6, а политика UDP/443 применяется к потоку назначения.
-- Синхронизация исключений применяет изменения к новым соединениям без перезапуска активного VPN.
+- Shift the installer minimize and close buttons 34 logical pixels to the right, matching Aruni 2.1.8.
+- No other functional or visual changes.
