@@ -92,7 +92,7 @@ fn smoke(dir:&Path)->Result<()>{
     use std::{io::{Read,Write},net::{TcpListener,TcpStream},time::Duration};
     let root=core::data_dir()?;
     let v=core::binary_version(dir)?;
-    let c=core::config("vless://00000000-0000-4000-8000-000000000001@example.com:443?security=none&type=tcp",true)?;
+    let c=core::config("vless://00000000-0000-4000-8000-000000000001@example.com:443?security=tls&type=tcp&sni=example.com",true)?;
     let p=root.join("tun-check.json");fs::write(&p,serde_json::to_vec(&c)?)?;core::validate(dir,&p)?;
     let listener=TcpListener::bind("127.0.0.1:0")?;let port=listener.local_addr()?.port();
     thread::spawn(move||{if let Ok((mut s,_))=listener.accept(){let mut b=[0;4];if s.read_exact(&mut b).is_ok(){let _=s.write_all(&b);}}});
